@@ -12,9 +12,10 @@ import Button from '../../components/common/Button';
 import Input from '../../components/common/Input';
 import Select from '../../components/common/Select';
 import Toggle from '../../components/common/Toggle';
-import ProductThumb from '../../components/common/ProductThumb';
+import FotoAmpliada from '../../components/common/FotoAmpliada';
 import * as Icon from '../../components/common/icons';
 import VincularOdooDetalle from './VincularOdooDetalle';
+import { FotoBoton } from './VincularTablaMaestra';
 import EncargarReposicion from './EncargarReposicion';
 
 const fmt = v => v != null && v !== '' ? fmtAR(v) : '—';
@@ -34,6 +35,9 @@ export default function SupplierProducts() {
     const [page, setPage] = useState(1);
     const [total, setTotal] = useState(0);
     const [detail, setDetail] = useState(null);
+    // Foto abierta en grande: { imageUrl, nombre, detalle } (nota 258)
+    const [foto, setFoto] = useState(null);
+    const abrirFoto = p => setFoto({ imageUrl: p.image_url, nombre: p.name, detalle: [p.sku, p.supplier_name].filter(Boolean).join(' · ') });
     const [history, setHistory] = useState([]);
     // Filtro por vínculo con el catálogo (nota 253): '' | 'vinculado' | 'sin'
     const [vinculo, setVinculo] = useState('');
@@ -96,7 +100,7 @@ export default function SupplierProducts() {
             label: 'Producto',
             render: (v, row) => (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <ProductThumb imageUrl={row.image_url} emoji={v?.[0]} size={36} />
+                    <FotoBoton tokens={t} imageUrl={row.image_url} nombre={v} size={36} onAbrir={() => abrirFoto(row)} />
                     <div style={{ minWidth: 0 }}>
                         <div style={{ fontWeight: t.font.weight.medium, color: t.color.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 280, fontFamily: t.font.family }}>
                             {v || '—'}
@@ -289,7 +293,7 @@ export default function SupplierProducts() {
 
                         {/* Header */}
                         <div style={{ display: 'flex', gap: t.space[6], alignItems: 'center' }}>
-                            <ProductThumb imageUrl={detail.image_url} emoji={detail.name?.[0]} size={64} />
+                            <FotoBoton tokens={t} imageUrl={detail.image_url} nombre={detail.name} size={64} onAbrir={() => abrirFoto(detail)} />
                             <div style={{ flex: 1 }}>
                                 <div style={{ fontSize: t.font.size.sm, color: t.color.textMuted, fontFamily: t.font.family }}>
                                     {detail.source_category || 'Sin categoría'}
@@ -370,6 +374,9 @@ export default function SupplierProducts() {
                     </div>
                 )}
             </Modal>
+
+            {/* Encima del Modal: Escape y clic afuera cierran solo la foto */}
+            <FotoAmpliada imageUrl={foto?.imageUrl} nombre={foto?.nombre} detalle={foto?.detalle} onClose={() => setFoto(null)} />
         </div>
     );
 }
