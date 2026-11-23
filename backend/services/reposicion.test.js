@@ -207,6 +207,23 @@ function testCruzaIngreso() {
 }
 
 testTransiciones();
+// Nota 253: los nuevos (sin producto en Odoo) suman al proveedor desde el que se encargaron
+function testNuevosEnProveedores() {
+    const lista = [
+        { vendor_name: 'ZLE', n_activos: 10, n_archivados: 2, n_pendientes: 1, n_encargados: 0, n_agotados: 1 },
+        { vendor_name: 'Alif', n_activos: 5, n_archivados: 0, n_pendientes: 3, n_encargados: 1, n_agotados: 0 },
+    ];
+    const r = sumarNuevosAProveedores(lista, [
+        { vendor_name: 'ZLE', n_pendientes: '3', n_encargados: '1' },
+        { vendor_name: 'Renacer', n_pendientes: '2', n_encargados: '0' },
+    ]);
+    assert.deepStrictEqual(r.map(p => [p.vendor_name, p.n_pendientes, p.n_encargados]), [
+        ['ZLE', 4, 1], ['Alif', 3, 1], ['Renacer', 2, 0],
+    ]);
+    assert.strictEqual(r.find(p => p.vendor_name === 'ZLE').n_activos, 10);
+    assert.strictEqual(r.find(p => p.vendor_name === 'Renacer').n_activos, 0);
+}
+
 testCacheVacio();
 testAbcPorUnidades();
 testResumirSemanas();

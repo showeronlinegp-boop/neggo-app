@@ -15,6 +15,7 @@ import Toggle from '../../components/common/Toggle';
 import ProductThumb from '../../components/common/ProductThumb';
 import * as Icon from '../../components/common/icons';
 import VincularOdooDetalle from './VincularOdooDetalle';
+import EncargarReposicion from './EncargarReposicion';
 
 const fmt = v => v != null && v !== '' ? fmtAR(v) : '—';
 
@@ -34,6 +35,10 @@ export default function SupplierProducts() {
     const [total, setTotal] = useState(0);
     const [detail, setDetail] = useState(null);
     const [history, setHistory] = useState([]);
+    // Filtro por vínculo con el catálogo (nota 253): '' | 'vinculado' | 'sin'
+    const [vinculo, setVinculo] = useState('');
+    // Sube al vincular desde el detalle: el bloque Encargar vuelve a leer a qué producto va
+    const [versionVinculo, setVersionVinculo] = useState(0);
     const autoRefreshRef = useRef(null);
 
     const activeSupplierIds = Object.keys(activeRuns).map(Number);
@@ -44,8 +49,8 @@ export default function SupplierProducts() {
 
     // Con counts: cantidad de productos por proveedor para el desplegable (nota 138)
     useEffect(() => { api.get('/suppliers', { counts: true }).then(r => r.success && setSuppliers(r.data || [])); }, []);
-    useEffect(() => { setPage(1); }, [effectiveSupplierId, search, onlyAvailable]);
-    useEffect(() => { fetchData(); }, [effectiveSupplierId, search, onlyAvailable, page]);
+    useEffect(() => { setPage(1); }, [effectiveSupplierId, search, onlyAvailable, vinculo]);
+    useEffect(() => { fetchData(); }, [effectiveSupplierId, search, onlyAvailable, vinculo, page]);
 
     useEffect(() => {
         if (autoRefreshRef.current) { clearInterval(autoRefreshRef.current); autoRefreshRef.current = null; }
@@ -59,6 +64,7 @@ export default function SupplierProducts() {
             supplierId: effectiveSupplierId || undefined,
             search: search || undefined,
             available: onlyAvailable || undefined,
+            vinculo: vinculo || undefined,
             sort: isScrapingActive ? 'new' : 'name',
             limit: 20,
             offset: (page - 1) * 20,
@@ -142,6 +148,24 @@ export default function SupplierProducts() {
                 ? <Badge tone="success" dot>stock</Badge>
                 : <Badge tone="danger" dot>sin stock</Badge>,
         },
+        {
+            // Vínculo con el catálogo y si ya está en Reposición (nota 253)
+            key: 'vinculo',
+            label: 'Vínculo',
+            render: (v, row) => (
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+                    {v === 'vinculado' ? <Badge tone="success" dot>vinculado</Badge>
+                        : v === 'sugerido' ? <Badge tone="warn" dot>sugerido</Badge>
+                        : <Badge tone="muted" dot>sin vincular</Badge>}
+                    {row.en_reposicion && (
+                        <Badge tone="accent" style={t.numericStyle}>
+                            {row.en_reposicion.estado === 'encargado' ? 'encargado' : 'a encargar'}
+                            {row.en_reposicion.qty != null ? ` × ${Number(row.en_reposicion.qty).toLocaleString('es-AR')}` : ''}
+                        </Badge>
+                    )}
+                </div>
+            ),
+        },
     ];
 
     return (
@@ -162,6 +186,16 @@ export default function SupplierProducts() {
                         onChange={v => setSupplierId(v)}
                         options={supplierOptions}
                         placeholder="Todos los proveedores"
+                        style={{ width: 200 }}
+                    />
+                    <Select
+                        value={vinculo}
+                        onChange={v => setVinculo(v)}
+                        options={[
+                            { value: '', label: 'Vinculados y sin vincular' },
+                            { value: 'vinculado', label: 'Solo vinculados' },
+                            { value: 'sin', label: 'Sin vincular' },
+                        ]}
                         style={{ width: 200 }}
                     />
 
@@ -325,7 +359,11 @@ export default function SupplierProducts() {
                         )}
 
                         {/* Vinculados a Odoo, con buscador para vincular desde acá (nota 212) */}
-                        <VincularOdooDetalle key={detail.id} product={detail} companyInicial={company} />
+                        <VincularOdooDetalle key={detail.id} product={detail} companyInicial={company}
+                            onVinculado={() => { setVersionVinculo(n => n + 1); fetchData(); }} />
+
+                        {/* Encargar al proveedor → Reposición › Pendientes (nota 253) */}
+                        <EncargarReposicion key={`enc-${detail.id}`} product={detail} version={versionVinculo} onCambio={fetchData} />
                     </div>
                 )}
             </Modal>

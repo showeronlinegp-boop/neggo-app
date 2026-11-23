@@ -612,6 +612,8 @@ export default function ArmarPedido({
                                         <span style={{ fontWeight: t.font.weight.medium, color: t.color.text, fontSize: t.font.size.sm, fontFamily: t.font.family }}>{it.name}</span>
                                         <Badge tone={asignado ? 'success' : 'warn'}>{asignado ? 'Asignado' : 'Sin asignar'}</Badge>
                                         {noDisponible && <Badge tone="danger">No disponible</Badge>}
+                                        {/* Encargado desde Productos sin estar en Neggo (nota 253) */}
+                                        {it.es_nuevo && <Badge tone="accent">Nuevo</Badge>}
                                     </div>
                                     {esperas.has(it.odoo_id) && (
                                         <div
@@ -740,11 +742,14 @@ export default function ArmarPedido({
                                     <span style={{ fontSize: t.font.size.xs, color: t.color.textMuted, fontFamily: t.font.family }}>Entra al PDF</span>
                                 )}
                                 {/* Aunque ya esté asignado se pueden sumar o cambiar proveedores (nota 187) */}
-                                <Button size="sm" variant={asignado ? 'ghost' : 'secondary'} leftIcon={<Icon.Link size={12} />}
-                                    title={asignado ? 'Sumar otro proveedor o cambiar los vínculos' : undefined}
-                                    onClick={() => onVincular(it)}>
-                                    {asignado ? 'Vínculos' : 'Vincular'}
-                                </Button>
+                                {/* Un nuevo no tiene producto de Odoo: se vincula desde Productos */}
+                                {!it.es_nuevo && (
+                                    <Button size="sm" variant={asignado ? 'ghost' : 'secondary'} leftIcon={<Icon.Link size={12} />}
+                                        title={asignado ? 'Sumar otro proveedor o cambiar los vínculos' : undefined}
+                                        onClick={() => onVincular(it)}>
+                                        {asignado ? 'Vínculos' : 'Vincular'}
+                                    </Button>
+                                )}
                                 <input
                                     type="number"
                                     min={0}

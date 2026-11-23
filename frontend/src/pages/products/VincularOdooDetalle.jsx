@@ -25,7 +25,7 @@ function busquedaInicial(nombre) {
  * Vínculos a Odoo de un producto de proveedor, con buscador para vincular desde el detalle
  * (nota 212). Usa el mismo vínculo manual que la pantalla Vínculos: POST /mappings.
  */
-export default function VincularOdooDetalle({ product, companyInicial = 'neggo' }) {
+export default function VincularOdooDetalle({ product, companyInicial = 'neggo', onVinculado }) {
     const { tokens: t } = useTheme();
     const { showToast } = useToast();
     const { user } = useAuth();
@@ -74,7 +74,7 @@ export default function VincularOdooDetalle({ product, companyInicial = 'neggo' 
         setVinculando(op.odoo_id);
         const res = await api.post('/mappings', { supplierProductId: product.id, odooProductId: op.odoo_id, odooCompany: company });
         setVinculando(null);
-        if (res.success) { showToast('Vínculo creado', 'success'); cargarVinculos(); }
+        if (res.success) { showToast('Vínculo creado', 'success'); cargarVinculos(); onVinculado?.(); }
         else showToast(res.error || 'Error al crear el vínculo', 'error');
     }
 
