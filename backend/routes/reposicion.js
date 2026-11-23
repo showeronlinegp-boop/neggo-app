@@ -19,6 +19,7 @@
 // POST   /api/reposicion/sync-ventas                 — fuerza sync de ventas
 // GET    /api/reposicion/precios                     — proveedores de la cola y hace cuánto se scrapearon
 // POST   /api/reposicion/precios/actualizar          — { supplier_ids? } encola los scrapers viejos (admin)
+// POST   /api/reposicion/proveedor-principal         — { odoo_ids, proveedor } lo carga en Odoo Neggo (admin, nota 254)
 // PATCH  /api/reposicion/:id                         — { estado, qty_decidida?, nota? }
 // DELETE /api/reposicion/producto/:odooId            — saca de la cola un pendiente marcado por error
 // POST   /api/reposicion/foto/:odooId                — multipart "image": carga la foto en Odoo (admin)
@@ -353,6 +354,17 @@ router.post('/precios/actualizar', requireRole('admin'), async (req, res) => {
         return ok(res, await preciosFrescos.actualizar(req.user.id, { supplierIds: ids }));
     } catch (err) {
         console.error('❌ Error encolando precios frescos:', err.message);
+        return fail(res, err.message, err.statusCode || 500);
+    }
+});
+
+// Los «Sin proveedor» de Armar pedido: el elegido queda como principal en Odoo Neggo (nota 254)
+router.post('/proveedor-principal', requireRole('admin'), async (req, res) => {
+    try {
+        const { asignarProveedorALote } = require('../services/proveedorPrincipalService');
+        return ok(res, await asignarProveedorALote(req.body.odoo_ids, req.body.proveedor));
+    } catch (err) {
+        if (!err.statusCode) console.error('❌ Error asignando proveedor desde reposición:', err.message);
         return fail(res, err.message, err.statusCode || 500);
     }
 });

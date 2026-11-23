@@ -21,9 +21,11 @@ import {
     listaDelProveedor,
     listasParaPdf,
     ofertaMasBarata,
+    opcionesProveedorOdoo,
     partesDe,
     proveedoresDelPedido,
     qtyEn,
+    sinProveedorOdoo,
     vaA,
 } from './pedidoDestino';
 import { clienteCorto, esperasPorProducto, reponiblesDe, textoEspera } from './cotizacionesNeggo';
@@ -73,14 +75,23 @@ export default function ArmarPedido({
     // Buscador en todos los proveedores (nota 188)
     const [busqueda, setBusqueda] = useState('');
     const buscando = busqueda.trim().length > 0;
+    // Proveedor principal en Odoo para los que no tienen (nota 254)
+    const [proveedoresOdoo, setProveedoresOdoo] = useState([]);
+    const [asignarA, setAsignarA] = useState('');
+    const [asignandoFila, setAsignandoFila] = useState(null); // { id, nombre }
+    const [guardandoProv, setGuardandoProv] = useState(false);
 
     useEffect(() => {
         let vivo = true;
         api.get('/reposicion/accesos').then(res => {
             if (vivo && res.success) setAccesos(res.data || []);
         });
+        api.get('/reposicion/proveedores').then(res => {
+            if (vivo && res.success) setProveedoresOdoo(res.data || []);
+        });
         return () => { vivo = false; };
     }, []);
+    const opcionesProveedor = useMemo(() => opcionesProveedorOdoo(proveedoresOdoo, accesos), [proveedoresOdoo, accesos]);
 
     useEffect(() => {
         setQtys(prev => {
@@ -250,6 +261,33 @@ export default function ArmarPedido({
         if (repartiendo && ids.has(repartiendo.id)) setRepartiendo(null);
         const texto = lista.length === 1 ? `«${lista[0].name}» salió` : `${lista.length} productos salieron`;
         onAviso(`${texto} de reposición. Si te equivocaste, lo volvés a pendientes desde Resueltos.`);
+        onChanged();
+    };
+
+    // Carga el proveedor como principal en Odoo Neggo (nota 254): el producto pasa a su tarjeta
+    const asignarProveedor = async (lista, nombre) => {
+        if (!nombre) { onError('Elegí un proveedor'); return; }
+        if (!lista.length) { onError('Tildá al menos un producto'); return; }
+        setGuardandoProv(true);
+        onError(null);
+        const res = await api.post('/reposicion/proveedor-principal', {
+            odoo_ids: lista.map(it => it.odoo_id),
+            proveedor: nombre,
+        });
+        setGuardandoProv(false);
+        if (!res.success) { onError(res.error || 'No se pudo asignar el proveedor'); return; }
+        const { vendor_name: cargado, asignados = [], errores = [] } = res.data || {};
+        const hechos = new Set(asignados);
+        const ids = new Set(lista.filter(it => hechos.has(it.odoo_id)).map(it => it.id));
+        const sinIds = (prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.has(Number(id))));
+        setElegidos(sinIds);
+        setAsignaciones(sinIds);
+        setAsignandoFila(null);
+        if (ids.size) {
+            const texto = ids.size === 1 ? `«${lista.find(it => ids.has(it.id)).name}» quedó` : `${ids.size} productos quedaron`;
+            onAviso(`${texto} con ${cargado} como proveedor en Odoo.`);
+        }
+        if (errores.length) onError(`${errores.length} no se pudieron asignar: ${errores[0].error}`);
         onChanged();
     };
 
@@ -485,6 +523,32 @@ export default function ArmarPedido({
                     ))}
                 </div>
 
+                {claveNombre(proveedor) === claveNombre('Sin proveedor') && (
+                    <div style={{ padding: '10px 16px', borderBottom: borde, background: t.color.surface2, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ flex: 1, minWidth: 220, fontSize: t.font.size.xs, color: t.color.textMuted, fontFamily: t.font.family }}>
+                            No tienen proveedor en Odoo. El que elijas queda cargado como principal en Odoo Neggo y el producto pasa a su tarjeta.
+                        </span>
+                        <select
+                            value={asignarA}
+                            onChange={e => setAsignarA(e.target.value)}
+                            aria-label="Proveedor para los tildados"
+                            style={{
+                                maxWidth: 220, padding: '4px 6px', border: borde, borderRadius: t.radius.sm,
+                                background: t.color.surface, color: t.color.text,
+                                fontFamily: t.font.family, fontSize: t.font.size.xs,
+                            }}
+                        >
+                            <option value="">Elegí un proveedor</option>
+                            {opcionesProveedor.map(n => <option key={n} value={n}>{n}</option>)}
+                        </select>
+                        <Button size="sm" variant="primary" disabled={guardandoProv || !asignarA || tildados.length === 0}
+                            title={tildados.length === 0 ? 'Tildá los productos que son de ese proveedor' : undefined}
+                            onClick={() => asignarProveedor(tildados, asignarA)}>
+                            {guardandoProv && !asignandoFila ? 'Guardando en Odoo…' : `Asignar a los tildados (${tildados.length})`}
+                        </Button>
+                    </div>
+                )}
+
                 <div>
                     {visibles.length === 0 && buscando && (
                         <div style={{ padding: 16, fontSize: t.font.size.sm, color: t.color.textMuted, fontFamily: t.font.family }}>
@@ -598,6 +662,38 @@ export default function ArmarPedido({
                                                 {repartido ? 'Cambiar reparto' : 'Repartir entre proveedores'}
                                             </button>
                                         </div>
+                                    )}
+                                    {sinProveedorOdoo(it) && !enReparto && (
+                                        asignandoFila?.id === it.id ? (
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                                                <select
+                                                    value={asignandoFila.nombre}
+                                                    onChange={e => setAsignandoFila({ id: it.id, nombre: e.target.value })}
+                                                    aria-label={`Proveedor en Odoo para ${it.name}`}
+                                                    style={{
+                                                        maxWidth: 220, padding: '2px 6px', border: borde, borderRadius: t.radius.sm,
+                                                        background: t.color.surface, color: t.color.text,
+                                                        fontFamily: t.font.family, fontSize: t.font.size.xs,
+                                                    }}
+                                                >
+                                                    <option value="">Elegí un proveedor</option>
+                                                    {opcionesProveedor.map(n => <option key={n} value={n}>{n}</option>)}
+                                                </select>
+                                                <Button size="sm" variant="primary" disabled={guardandoProv || !asignandoFila.nombre}
+                                                    onClick={() => asignarProveedor([it], asignandoFila.nombre)}>
+                                                    {guardandoProv ? 'Guardando…' : 'Guardar en Odoo'}
+                                                </Button>
+                                                <Button size="sm" variant="ghost" disabled={guardandoProv} onClick={() => setAsignandoFila(null)}>Cancelar</Button>
+                                            </div>
+                                        ) : (
+                                            <div style={{ marginTop: 4 }}>
+                                                <button type="button" style={linkChico}
+                                                    title="Lo carga como proveedor principal en Odoo Neggo"
+                                                    onClick={() => setAsignandoFila({ id: it.id, nombre: asignarA })}>
+                                                    Asignar proveedor
+                                                </button>
+                                            </div>
+                                        )
                                     )}
                                     {enReparto && (
                                         <div style={{ marginTop: 6, padding: 8, border: borde, borderRadius: t.radius.sm, background: t.color.surface2 }}>

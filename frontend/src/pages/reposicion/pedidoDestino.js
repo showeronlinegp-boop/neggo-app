@@ -251,3 +251,24 @@ export function coincidenciasPorProveedor(items, texto, asignaciones = {}) {
     }
     return cuenta;
 }
+
+/** El producto no tiene ningún proveedor cargado en Odoo (nota 254). */
+export function sinProveedorOdoo(it) {
+    return !String(it?.vendor_name || '').trim();
+}
+
+/**
+ * Proveedores para asignar como principal en Odoo (nota 254): los que ya figuran en productos
+ * de Neggo y los de la app con su nombre de Odoo («Parnassa Web» → «Parnassa»). Sin repetir.
+ */
+export function opcionesProveedorOdoo(proveedores = [], accesos = []) {
+    const nombres = new Map();
+    const sumar = (n) => {
+        const nombre = String(n || '').trim();
+        if (!nombre || claveNombre(nombre) === claveNombre('Sin proveedor')) return;
+        if (!nombres.has(claveNombre(nombre))) nombres.set(claveNombre(nombre), nombre);
+    };
+    for (const p of proveedores) sumar(p.vendor_name);
+    for (const a of accesos) sumar(a.odoo_vendor_name || a.name);
+    return [...nombres.values()].sort((a, b) => a.localeCompare(b, 'es'));
+}

@@ -171,3 +171,19 @@ assert.equal(candidatosDe(item({ id: 8, ofertas: { ofertas: [alif, caroDisp] } }
 assert.equal(destinoDe(item({ id: 9 })), 'Alif');
 assert.equal(candidatosDe(item({ id: 9 }))[0].sin_oferta, false);
 console.log('armarPedido nota 218 ok');
+
+// Nota 254: asignar proveedor en Odoo a los «Sin proveedor»
+import { opcionesProveedorOdoo, sinProveedorOdoo } from './pedidoDestino.js';
+{
+    assert.equal(sinProveedorOdoo({ vendor_name: '  ' }), true);
+    assert.equal(sinProveedorOdoo({ vendor_name: null }), true);
+    assert.equal(sinProveedorOdoo({ vendor_name: 'Alif' }), false);
+    assert.deepEqual(
+        opcionesProveedorOdoo(
+            [{ vendor_name: 'Sin proveedor' }, { vendor_name: 'ZLE' }, { vendor_name: 'alif' }],
+            [{ name: 'Parnassa Web', odoo_vendor_name: 'Parnassa' }, { name: 'Alif', odoo_vendor_name: null }, { name: 'Babu' }]
+        ),
+        ['alif', 'Babu', 'Parnassa', 'ZLE']
+    );
+    console.log('armarPedido nota 254 ok');
+}
