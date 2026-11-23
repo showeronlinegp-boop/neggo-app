@@ -195,8 +195,11 @@ export default function SupplierProducts() {
                             { value: '', label: 'Vinculados y sin vincular' },
                             { value: 'vinculado', label: 'Solo vinculados' },
                             { value: 'sin', label: 'Sin vincular' },
+                            // Reposición (nota 256)
+                            { value: 'en_reposicion', label: 'En Reposición' },
+                            { value: 'vinculado_fuera', label: 'Vinculados fuera de Reposición' },
                         ]}
-                        style={{ width: 200 }}
+                        style={{ width: 240 }}
                     />
 
                     {/* Selector empresa */}

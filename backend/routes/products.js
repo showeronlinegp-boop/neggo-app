@@ -461,6 +461,18 @@ router.get('/supplier', authenticate, async (req, res) => {
             WHERE pmf.supplier_product_id = sp.id AND pmf.estado = 'confirmado')`;
         if (vinculo === 'vinculado') conditions.push(VINCULO_CONFIRMADO);
         if (vinculo === 'sin') conditions.push(`NOT ${VINCULO_CONFIRMADO}`);
+        // Abierto en Reposición (nota 256): mismo criterio que la columna en_reposicion
+        // (dos EXISTS separados: con OR adentro Postgres no usa índices y tarda segundos)
+        const EN_REPOSICION = `(EXISTS (SELECT 1 FROM reposicion_items rif
+                WHERE rif.supplier_product_id = sp.id AND rif.company = 'neggo'
+                  AND rif.estado IN ('pendiente', 'encargado'))
+            OR EXISTS (SELECT 1 FROM product_mappings pmr
+                JOIN reposicion_items rif ON rif.odoo_id = pmr.odoo_product_id
+                 AND rif.company = 'neggo' AND rif.estado IN ('pendiente', 'encargado')
+                WHERE pmr.supplier_product_id = sp.id
+                  AND pmr.odoo_company = 'neggo' AND pmr.estado = 'confirmado'))`;
+        if (vinculo === 'en_reposicion') conditions.push(EN_REPOSICION);
+        if (vinculo === 'vinculado_fuera') conditions.push(VINCULO_CONFIRMADO, `NOT ${EN_REPOSICION}`);
 
         const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
