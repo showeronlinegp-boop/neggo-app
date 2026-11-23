@@ -432,6 +432,8 @@ router.get('/supplier', authenticate, async (req, res) => {
             conditions.push(`sp.source = $${idx++}`);
             params.push(source);
         }
+        // sin_neggo: todo menos las copias del catálogo de Odoo (nota 260)
+        if (source === 'sin_neggo') conditions.push(`sp.source IS DISTINCT FROM 'neggo'`);
 
         if (search && match === 'words') {
             // Cada palabra tiene que aparecer en el nombre o en el código, en cualquier orden

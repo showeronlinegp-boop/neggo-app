@@ -52,7 +52,8 @@ export default function SupplierProducts() {
     const effectiveSupplierId = supplierId || scrapingSupplier || '';
 
     // Con counts: cantidad de productos por proveedor para el desplegable (nota 138)
-    useEffect(() => { api.get('/suppliers', { counts: true }).then(r => r.success && setSuppliers(r.data || [])); }, []);
+    // Sin las ofertas copiadas de Odoo (source neggo): ya están en el catálogo (nota 260)
+    useEffect(() => { api.get('/suppliers', { counts: true, sinOdoo: true }).then(r => r.success && setSuppliers(r.data || [])); }, []);
     useEffect(() => { setPage(1); }, [effectiveSupplierId, search, onlyAvailable, vinculo]);
     useEffect(() => { fetchData(); }, [effectiveSupplierId, search, onlyAvailable, vinculo, page]);
 
@@ -69,6 +70,7 @@ export default function SupplierProducts() {
             search: search || undefined,
             available: onlyAvailable || undefined,
             vinculo: vinculo || undefined,
+            source: 'sin_neggo',
             sort: isScrapingActive ? 'new' : 'name',
             limit: 20,
             offset: (page - 1) * 20,
@@ -91,7 +93,7 @@ export default function SupplierProducts() {
     const totalProductos = suppliers.reduce((acc, s) => acc + cantidad(s), 0);
     const supplierOptions = [
         { value: '', label: `Todos los proveedores (${fmtCant(totalProductos)})` },
-        ...suppliers.map(s => ({ value: String(s.id), label: `${s.name} (${fmtCant(cantidad(s))})` })),
+        ...suppliers.filter(s => s.product_count > 0 || String(s.id) === supplierId).map(s => ({ value: String(s.id), label: `${s.name} (${fmtCant(cantidad(s))})` })),
     ];
 
     const cols = [

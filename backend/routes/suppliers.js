@@ -77,6 +77,8 @@ router.get('/', authenticate, async (req, res) => {
     try {
         let query = `SELECT ${SUPPLIER_COLS} FROM suppliers`;
         if (req.query.counts === 'true') {
+            // sinOdoo=true: no cuenta las ofertas copiadas de Odoo (source neggo, nota 260)
+            const filtroFuente = req.query.sinOdoo === 'true' ? `WHERE source IS DISTINCT FROM 'neggo'` : '';
             query = `SELECT ${SUPPLIER_COLS},
                             COALESCE(pc.product_count, 0)::INTEGER   AS product_count,
                             COALESCE(pc.available_count, 0)::INTEGER AS available_count
@@ -86,6 +88,7 @@ router.get('/', authenticate, async (req, res) => {
                                 COUNT(*) AS product_count,
                                 COUNT(*) FILTER (WHERE available = true) AS available_count
                          FROM supplier_products
+                         ${filtroFuente}
                          GROUP BY supplier_id
                      ) pc ON pc.supplier_id = suppliers.id`;
         }
