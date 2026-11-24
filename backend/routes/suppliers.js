@@ -13,6 +13,7 @@ const { SIN_CATEGORIA, CATEGORIA_PROVEEDOR_SQL } = require('../services/preventa
 const { normalizarCondiciones, guardarCondiciones } = require('../services/supplierCondiciones');
 const multer = require('multer');
 const { enqueueRun } = require('../services/scrapingService');
+const { generarAlertasPorDescuento } = require('../services/alertasDescuentoService');
 const {
     esLista,
     previsualizar: previsualizarLista,
@@ -439,7 +440,7 @@ router.put('/:id', authenticate, requireRole('admin'), async (req, res) => {
     try {
         const { id } = req.params;
 
-        const existing = await pool.query('SELECT id FROM suppliers WHERE id = $1', [id]);
+        const existing = await pool.query('SELECT id, default_discount FROM suppliers WHERE id = $1', [id]);
         if (existing.rows.length === 0) {
             return fail(res, 'Proveedor no encontrado', 404);
         }
@@ -508,7 +509,18 @@ router.put('/:id', authenticate, requireRole('admin'), async (req, res) => {
         }
 
         console.log(`✅ Proveedor actualizado: id ${id}`);
-        return ok(res, withComputed(actualizado));
+
+        // Cambió el descuento: la lista no cambia y el scraper no avisa, así que se
+        // revisan acá los costos de los habituales contra Odoo (nota 263)
+        let alertasDescuento = null;
+        if (Number(existing.rows[0].default_discount) !== Number(actualizado.default_discount)) {
+            try {
+                alertasDescuento = await generarAlertasPorDescuento(id);
+            } catch (err) {
+                console.error('❌ Error al generar alertas por descuento:', err.message);
+            }
+        }
+        return ok(res, { ...withComputed(actualizado), alertas_descuento: alertasDescuento });
     } catch (error) {
         if (error.code === '23505') {
             return fail(res, 'Ya existe un proveedor con ese nombre');
