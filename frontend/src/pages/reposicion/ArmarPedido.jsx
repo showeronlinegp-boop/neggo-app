@@ -16,7 +16,10 @@ import {
     coincidenciasPorProveedor,
     estaRepartido,
     estaVinculado,
+    contarMotivos,
+    filtrarMotivo,
     filtrarSolapa,
+    MOTIVOS,
     linkDelProducto,
     listaDelProveedor,
     listasParaPdf,
@@ -54,11 +57,22 @@ function Thumb({ it, onVerFoto, size }) {
     );
 }
 
+// Por qué está en la cola (nota 264)
+const ETIQUETA_MOTIVO = {
+    archivado: { label: 'Agotado', tone: 'danger', ayuda: 'Archivado en Odoo: se agotó' },
+    reponer: { label: 'Queda poco', tone: 'warn', ayuda: 'Lo marcaron para reponer: todavía queda algo' },
+    recorrida: { label: 'Recorrida', tone: 'warn', ayuda: 'Lo cargaron en la recorrida del depósito' },
+};
+
 export default function ArmarPedido({
-    items, cotizaciones = null, proveedorInicial = null, reponiendoCotiz = false, onReponerCotiz,
+    items: itemsCola, cotizaciones = null, proveedorInicial = null, reponiendoCotiz = false, onReponerCotiz,
     isMobile, onVerFoto, onVincular, onVerCatalogo, onError, onAviso, onChanged,
 }) {
     const { tokens: t } = useTheme();
+    // Filtro por motivo (nota 264): proveedores, PDF y búsqueda miran solo lo filtrado
+    const [motivo, setMotivo] = useState('todos');
+    const cuentaMotivos = useMemo(() => contarMotivos(itemsCola), [itemsCola]);
+    const items = useMemo(() => filtrarMotivo(itemsCola, motivo), [itemsCola, motivo]);
     const [proveedor, setProveedor] = useState(proveedorInicial?.nombre ?? null);
     // A quién va cada producto, si se cambió a mano: { [id]: [{ destino, qty }] } (nota 187)
     const [asignaciones, setAsignaciones] = useState({});
@@ -122,6 +136,7 @@ export default function ArmarPedido({
         if (!proveedorInicial?.nombre) return;
         setProveedor(proveedorInicial.nombre);
         setSolapa('todos');
+        setMotivo('todos');
     }, [proveedorInicial]);
 
     // Lo que esperan los clientes en cotizaciones «Pendiente» de Neggo (nota 149)
@@ -352,7 +367,53 @@ export default function ArmarPedido({
         ['vinculados', `Vinculados · ${vinculados}`],
     ];
 
+    const filtroMotivo = (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: isMobile ? '0 12px' : undefined }}>
+            <span style={{ fontSize: t.font.size.xs, color: t.color.textMuted, fontFamily: t.font.family }}>Motivo</span>
+            {MOTIVOS.filter(([id]) => id === 'todos' || cuentaMotivos[id] > 0 || motivo === id).map(([id, label]) => {
+                const activo = motivo === id;
+                const tono = id === 'archivado' ? t.color.danger : id === 'todos' ? t.color.text : t.color.warn;
+                return (
+                    <button
+                        key={id}
+                        type="button"
+                        onClick={() => setMotivo(id)}
+                        aria-pressed={activo}
+                        style={{
+                            border: `1px solid ${activo ? tono : t.color.border}`,
+                            borderRadius: t.radius.full,
+                            padding: '4px 12px',
+                            minHeight: isMobile ? 36 : undefined,
+                            background: activo ? t.color.surface2 : t.color.surface,
+                            color: activo ? tono : t.color.text,
+                            fontWeight: activo ? t.font.weight.semibold : t.font.weight.regular,
+                            cursor: 'pointer',
+                            fontSize: t.font.size.sm,
+                            fontFamily: t.font.family,
+                            ...t.numericStyle,
+                        }}
+                    >
+                        {label} · {fmtInt(cuentaMotivos[id])}
+                    </button>
+                );
+            })}
+        </div>
+    );
+
+    if (!items.length) {
+        return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {filtroMotivo}
+                <div style={{ padding: 24, border: borde, borderRadius: t.radius.lg, background: t.color.surface, fontSize: t.font.size.sm, color: t.color.textMuted, fontFamily: t.font.family, textAlign: 'center' }}>
+                    No hay pendientes con este motivo.
+                </div>
+            </div>
+        );
+    }
+
     return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {filtroMotivo}
         <div style={{
             display: 'grid',
             gridTemplateColumns: isMobile ? '1fr' : '240px 1fr',
@@ -546,6 +607,11 @@ export default function ArmarPedido({
                                 <div style={{ flex: 1, minWidth: 160 }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                         <span style={{ fontWeight: t.font.weight.medium, color: t.color.text, fontSize: t.font.size.sm, fontFamily: t.font.family }}>{it.name}</span>
+                                        {ETIQUETA_MOTIVO[it.origen] && (
+                                            <span title={ETIQUETA_MOTIVO[it.origen].ayuda} style={{ display: 'inline-flex' }}>
+                                                <Badge tone={ETIQUETA_MOTIVO[it.origen].tone} dot>{ETIQUETA_MOTIVO[it.origen].label}</Badge>
+                                            </span>
+                                        )}
                                         <Badge tone={asignado ? 'success' : 'warn'}>{asignado ? 'Asignado' : 'Sin asignar'}</Badge>
                                         {noDisponible && <Badge tone="danger">No disponible</Badge>}
                                     </div>
@@ -759,6 +825,7 @@ export default function ArmarPedido({
                     </div>
                 )}
             </div>
+        </div>
         </div>
     );
 }

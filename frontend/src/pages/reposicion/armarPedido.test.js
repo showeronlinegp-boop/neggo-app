@@ -9,6 +9,8 @@ import {
     listasParaPdf,
     coincideBusqueda,
     coincidenciasPorProveedor,
+    filtrarMotivo,
+    contarMotivos,
 } from './pedidoDestino.js';
 import { nombreEnZip } from './pedidoPdf.js';
 
@@ -171,3 +173,13 @@ assert.equal(candidatosDe(item({ id: 8, ofertas: { ofertas: [alif, caroDisp] } }
 assert.equal(destinoDe(item({ id: 9 })), 'Alif');
 assert.equal(candidatosDe(item({ id: 9 }))[0].sin_oferta, false);
 console.log('armarPedido nota 218 ok');
+
+// Nota 264: filtro por motivo (agotado / queda poco)
+{
+    const cola = [{ id: 1, origen: 'archivado' }, { id: 2, origen: 'reponer' }, { id: 3, origen: 'archivado' }, { id: 4, origen: 'recorrida' }];
+    assert.equal(filtrarMotivo(cola, 'todos').length, 4);
+    assert.deepEqual(filtrarMotivo(cola, 'archivado').map(i => i.id), [1, 3]);
+    assert.deepEqual(filtrarMotivo(cola, 'reponer').map(i => i.id), [2]);
+    assert.deepEqual(contarMotivos(cola), { todos: 4, archivado: 2, reponer: 1, recorrida: 1 });
+    console.log('armarPedido nota 264 ok');
+}

@@ -187,6 +187,26 @@ export function filtrarSolapa(items, solapa) {
     return items;
 }
 
+// Motivo por el que está en la cola (nota 264): archivado en Odoo = agotado; reponer = queda poco
+export const MOTIVOS = [
+    ['todos', 'Todos'],
+    ['archivado', 'Agotados'],
+    ['reponer', 'Queda poco'],
+    ['recorrida', 'Recorrida'],
+];
+
+export function filtrarMotivo(items, motivo) {
+    if (!motivo || motivo === 'todos') return items;
+    return items.filter(it => it.origen === motivo);
+}
+
+/** Cuántos hay de cada motivo: { todos, archivado, reponer, recorrida }. */
+export function contarMotivos(items) {
+    const cuenta = { todos: items.length, archivado: 0, reponer: 0, recorrida: 0 };
+    for (const it of items) if (cuenta[it.origen] != null) cuenta[it.origen] += 1;
+    return cuenta;
+}
+
 export function accesoDe(nombre, accesos) {
     const key = claveNombre(nombre);
     const hit = (accesos || []).find(a => claveNombre(a.name) === key || claveNombre(a.odoo_vendor_name) === key);
