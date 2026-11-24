@@ -12,6 +12,7 @@ import shutil
 import os
 import re
 import unicodedata
+from urllib.parse import quote
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.chrome.options import Options
@@ -19,6 +20,8 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 
+# El catálogo abre sin clave (la clave solo la pide la portada, index.php) y trae
+# un ancla <a name="<código>"> por producto: el link va directo al artículo (nota 266).
 CATALOG_URL = 'https://impotekno.com/catalogo_imptk.php?rub=99999'
 BASE_URL     = 'https://impotekno.com'
 
@@ -147,6 +150,8 @@ def scrape(driver):
                 pass
 
             sku = make_sku(codigo, name, i)
+            tiene_codigo = bool(codigo) and codigo != 'No disponible'
+            product_url = f'{CATALOG_URL}#{quote(codigo, safe="")}' if tiene_codigo else None
 
             product = {
                 'sku':             sku,
@@ -154,7 +159,7 @@ def scrape(driver):
                 'raw_price':       raw_price,
                 'offer_price':     None,
                 'image_url':       image_url,
-                'product_url':     None,
+                'product_url':     product_url,
                 'source_category': rubro,
                 'barcode':         None,
                 'available':       True,
