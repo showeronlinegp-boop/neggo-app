@@ -35,4 +35,13 @@ const baja = armarAlertasDescuento([igual], { ...proveedor, default_discount: 20
 assert.strictEqual(baja.length, 1);
 assert.ok(baja[0].pct_change < -5);
 
+// Neggo: la venta es el costo × markup, como en Odoo (lista 1000, desc 10 %, markup 40 %)
+const { calculatePrices } = require('./rulesEngine');
+const conDesc = calculatePrices({ raw_price: 1000, source: 'web' }, { default_discount: 10, markup_neggo: 40 }, {}, 'neggo');
+assert.strictEqual(conDesc.cost, 915);
+assert.strictEqual(conDesc.sale_price, 1281);
+// Preventas sigue sobre la lista
+const prev = calculatePrices({ raw_price: 1000, source: 'web' }, { default_discount: 10, markup_preventas: 25 }, {}, 'preventas');
+assert.strictEqual(prev.sale_price, 1269);
+
 console.log('✅ alertasDescuento: ok');
