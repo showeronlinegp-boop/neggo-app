@@ -29,6 +29,8 @@ const C = {
     infoBg:    _tk.color.primarySoft,
     blue:      _tk.color.primary,
     checkedBg: _tk.color.successSoft,
+    // Violeta de Preventas: no hay token, es el mismo que usa la pestaña Preventa
+    preventa:  '#7B1FA2',
 };
 
 // La cantidad confirmada de un código es la suma de todos sus renglones.
@@ -749,7 +751,7 @@ const esMismoProveedor = (a, b) => {
     return !!na && !!nb && (na.includes(nb) || nb.includes(na));
 };
 
-function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactivating, onReponer, reponiendo, onLinked, onCreated, creating, lastScannedId, preventaMatchMap = {}, onUpdateOdooProduct, onUploadSupplierPhoto, onUploadPhoto, onAssignSupplier, onAssignWebCateg, onPublishWhatsApp, costoEnvio = 0, totalFacturaMonto = 0, onPreventaBadgeClick, odooCategories = [], odooWebCategories = [], onVinculoCambio, onUsarFotoVinculo }) {
+function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactivating, onReponer, reponiendo, onLinked, onCreated, creating, lastScannedId, preventaMatchMap = {}, onUpdateOdooProduct, onUploadSupplierPhoto, onUploadPhoto, onAssignSupplier, onAssignWebCateg, onPublishWhatsApp, costoEnvio = 0, totalFacturaMonto = 0, onPreventaBadgeClick, odooCategories = [], odooWebCategories = [], onVinculoCambio, onUsarFotoVinculo, onPreventaLink }) {
     const isMobile = useIsMobile();
     const [linkingOpen, setLinkingOpen] = useState(false);
     const [precioVentaInput, setPrecioVentaInput] = useState('');
@@ -1149,6 +1151,11 @@ function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactiv
                             <button type="button" onClick={() => onCreated(item.id)} disabled={creating === item.id} style={tapStyle('primary', { opacity: creating === item.id ? 0.6 : 1 })}>
                                 {creating === item.id ? '⏳' : '+ Crear'}
                             </button>
+                            {onPreventaLink && (
+                                <button type="button" onClick={() => onPreventaLink(item)} title="Vincular a una cotización de Preventas" style={tapStyle('ghost', { color: C.preventa, border: `1px solid ${C.preventa}` })}>
+                                    🛒 Preventa
+                                </button>
+                            )}
                             {/* Con unidades en preventa no se ofrece: esa cantidad sigue contando para preventa */}
                             {!(item.preventa_qty_confirmed > 0) && (
                                 <button type="button" onClick={() => onReject(item.id)} style={tapStyle('danger')}>Descartar</button>
@@ -1492,6 +1499,15 @@ function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactiv
                         >
                             {creating === item.id ? '⏳ Creando...' : '+ Crear en Odoo'}
                         </button>
+                        {onPreventaLink && (
+                            <button
+                                onClick={() => onPreventaLink(item)}
+                                title="Vincular a una cotización de Preventas"
+                                style={{ padding: '6px 14px', fontSize: '12px', fontWeight: 'bold', borderRadius: '4px', border: `1px solid ${C.preventa}`, backgroundColor: C.white, color: C.preventa, cursor: 'pointer' }}
+                            >
+                                🛒 Vincular a Preventa
+                            </button>
+                        )}
                         {/* Con unidades en preventa no se ofrece: esa cantidad sigue contando para preventa */}
                         {!(item.preventa_qty_confirmed > 0) && (
                             <button
@@ -3355,9 +3371,84 @@ export default function IngresoPreview() {
         onUpdateOdooProduct: null,
         onUploadSupplierPhoto: null,
         onPreventaBadgeClick: (item) => setPreventaDetailItem(item),
+        onPreventaLink: (item) => handleOpenPreventaLink(item),
         odooCategories,
         odooWebCategories,
     };
+
+    // Ítems sin match automático por código: se vinculan a mano a una cotización.
+    // Va también cuando ningún artículo matcheó (ej. todos nuevos).
+    const seccionVinculoManual = (() => {
+        const matchedIds = new Set(preventaItems.map(pi => pi.ingreso_item_id));
+        const sinMatch = items.filter(i =>
+            i.estado_item !== 'rejected' && !matchedIds.has(i.id)
+        );
+        if (sinMatch.length === 0) return null;
+        return (
+            <div style={{ marginTop: '12px', borderTop: `2px dashed #E1BEE7`, paddingTop: '12px' }}>
+                <p style={{ fontSize: '12px', color: '#7B1FA2', fontWeight: 'bold', marginBottom: '8px' }}>
+                    🔍 Sin match automático — podés vincularlos manualmente a {incluirOrdenes ? 'una cotización u orden' : 'una cotización'}
+                </p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {sinMatch.map(item => {
+                        // Links efectivos: array nuevo o legado de campo único
+                        const links = Array.isArray(item.preventa_links) && item.preventa_links.length > 0
+                            ? item.preventa_links
+                            : item.preventas_product_id
+                                ? [{ id: `legacy-${item.id}`, preventas_product_name: item.preventas_product_name, qty: item.preventa_qty_confirmed || 0, legacy: true }]
+                                : [];
+                        const totalLinked = links.reduce((s, l) => s + (l.qty || 0), 0);
+                        const remaining   = item.cantidad - totalLinked;
+                        const hasLinks    = links.length > 0;
+
+                        return (
+                            <div key={item.id} style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '10px 14px', backgroundColor: hasLinks ? '#F9FBE7' : C.white, border: `1px solid ${hasLinks ? '#C5E1A5' : C.border}`, borderRadius: '6px', fontSize: '13px' }}>
+                                {/* Fila superior: código + descripción + cantidad total */}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                    {item.codigo && <span style={{ fontFamily: 'monospace', fontSize: '11px', backgroundColor: '#ECEFF1', padding: '2px 6px', borderRadius: '3px', color: '#455A64' }}>{item.codigo}</span>}
+                                    <span style={{ flex: 1, fontWeight: 'bold', color: C.text }}>{item.descripcion}</span>
+                                    <span style={{ color: C.gray, fontSize: '12px', fontFamily: 'monospace' }}>x{item.cantidad}</span>
+                                    {hasLinks && (
+                                        <span style={{ fontSize: '11px', fontWeight: 'bold', color: remaining === 0 ? C.success : C.warning }}>
+                                            {totalLinked}/{item.cantidad} asignadas
+                                        </span>
+                                    )}
+                                </div>
+
+                                {/* Lista de links */}
+                                {links.map(link => (
+                                    <div key={link.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', backgroundColor: '#E8F5E9', border: `1px solid #A5D6A7`, borderRadius: '4px', padding: '5px 10px', fontSize: '12px' }}>
+                                        <span style={{ color: '#2E7D32', flexShrink: 0 }}>✅</span>
+                                        <span style={{ flex: 1, color: '#2E7D32', fontWeight: 'bold' }}>{link.preventas_product_name || '—'}</span>
+                                        {link.quotation_name && <span style={{ color: C.gray, fontSize: '11px' }}>{link.quotation_name}{link.client ? ` · ${link.client}` : ''}</span>}
+                                        <span style={{ color: C.text, fontFamily: 'monospace', fontWeight: 'bold', flexShrink: 0 }}>x{link.qty}</span>
+                                        <button
+                                            onClick={() => link.legacy
+                                                ? handleSavePreventaLink(item.id, null, null, 0)
+                                                : handleRemovePreventaLink(item.id, link.id)
+                                            }
+                                            style={{ background: 'none', border: 'none', color: C.gray, cursor: 'pointer', fontSize: '14px', lineHeight: 1, padding: '0 2px', flexShrink: 0 }}
+                                            title="Quitar este link"
+                                        >✕</button>
+                                    </div>
+                                ))}
+
+                                {/* Botón agregar */}
+                                {remaining > 0 && (
+                                    <button
+                                        onClick={() => handleOpenPreventaLink(item)}
+                                        style={{ alignSelf: 'flex-start', fontSize: '11px', padding: '4px 12px', borderRadius: '4px', border: 'none', backgroundColor: '#7B1FA2', color: C.white, cursor: 'pointer', fontWeight: 'bold' }}
+                                    >
+                                        {hasLinks ? `+ Agregar otra cotización (${remaining} restantes)` : '+ Vincular cotización'}
+                                    </button>
+                                )}
+                            </div>
+                        );
+                    })}
+                </div>
+            </div>
+        );
+    })();
 
     const TABS = [
         { key: 'activos',    label: `Activos (${anyFilter ? `${filteredActivos.length}/` : ''}${activos.length})`,       color: C.success },
@@ -3638,6 +3729,7 @@ export default function IngresoPreview() {
                                 <div style={{ fontSize: '40px', marginBottom: '12px' }}>🛒</div>
                                 <p style={{ fontWeight: 'bold' }}>Ningún artículo de esta factura aparece en {incluirOrdenes ? 'cotizaciones abiertas ni en órdenes sin factura' : 'cotizaciones abiertas'} de Odoo Preventas.</p>
                                 <p style={{ fontSize: '13px' }}>Se compara por código. Un nombre parecido no alcanza para proponerla.</p>
+                                {seccionVinculoManual && <div style={{ textAlign: 'left' }}>{seccionVinculoManual}</div>}
                             </div>
                         ) : (() => {
                             const totalSeparado = items.reduce((s, i) => s + (parseInt(i.preventa_qty_confirmed, 10) || 0), 0);
@@ -3728,78 +3820,7 @@ export default function IngresoPreview() {
                                         );
                                     })}
 
-                                    {/* Ítems sin match automático — vinculación manual */}
-                                    {(() => {
-                                        const matchedIds = new Set(preventaItems.map(pi => pi.ingreso_item_id));
-                                        const sinMatch = items.filter(i =>
-                                            i.estado_item !== 'rejected' && !matchedIds.has(i.id)
-                                        );
-                                        if (sinMatch.length === 0) return null;
-                                        return (
-                                            <div style={{ marginTop: '12px', borderTop: `2px dashed #E1BEE7`, paddingTop: '12px' }}>
-                                                <p style={{ fontSize: '12px', color: '#7B1FA2', fontWeight: 'bold', marginBottom: '8px' }}>
-                                                    🔍 Sin match automático — podés vincularlos manualmente a {incluirOrdenes ? 'una cotización u orden' : 'una cotización'}
-                                                </p>
-                                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                                    {sinMatch.map(item => {
-                                                        // Links efectivos: array nuevo o legado de campo único
-                                                        const links = Array.isArray(item.preventa_links) && item.preventa_links.length > 0
-                                                            ? item.preventa_links
-                                                            : item.preventas_product_id
-                                                                ? [{ id: `legacy-${item.id}`, preventas_product_name: item.preventas_product_name, qty: item.preventa_qty_confirmed || 0, legacy: true }]
-                                                                : [];
-                                                        const totalLinked = links.reduce((s, l) => s + (l.qty || 0), 0);
-                                                        const remaining   = item.cantidad - totalLinked;
-                                                        const hasLinks    = links.length > 0;
-
-                                                        return (
-                                                            <div key={item.id} style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '10px 14px', backgroundColor: hasLinks ? '#F9FBE7' : C.white, border: `1px solid ${hasLinks ? '#C5E1A5' : C.border}`, borderRadius: '6px', fontSize: '13px' }}>
-                                                                {/* Fila superior: código + descripción + cantidad total */}
-                                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                                                    {item.codigo && <span style={{ fontFamily: 'monospace', fontSize: '11px', backgroundColor: '#ECEFF1', padding: '2px 6px', borderRadius: '3px', color: '#455A64' }}>{item.codigo}</span>}
-                                                                    <span style={{ flex: 1, fontWeight: 'bold', color: C.text }}>{item.descripcion}</span>
-                                                                    <span style={{ color: C.gray, fontSize: '12px', fontFamily: 'monospace' }}>x{item.cantidad}</span>
-                                                                    {hasLinks && (
-                                                                        <span style={{ fontSize: '11px', fontWeight: 'bold', color: remaining === 0 ? C.success : C.warning }}>
-                                                                            {totalLinked}/{item.cantidad} asignadas
-                                                                        </span>
-                                                                    )}
-                                                                </div>
-
-                                                                {/* Lista de links */}
-                                                                {links.map(link => (
-                                                                    <div key={link.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', backgroundColor: '#E8F5E9', border: `1px solid #A5D6A7`, borderRadius: '4px', padding: '5px 10px', fontSize: '12px' }}>
-                                                                        <span style={{ color: '#2E7D32', flexShrink: 0 }}>✅</span>
-                                                                        <span style={{ flex: 1, color: '#2E7D32', fontWeight: 'bold' }}>{link.preventas_product_name || '—'}</span>
-                                                                        {link.quotation_name && <span style={{ color: C.gray, fontSize: '11px' }}>{link.quotation_name}{link.client ? ` · ${link.client}` : ''}</span>}
-                                                                        <span style={{ color: C.text, fontFamily: 'monospace', fontWeight: 'bold', flexShrink: 0 }}>x{link.qty}</span>
-                                                                        <button
-                                                                            onClick={() => link.legacy
-                                                                                ? handleSavePreventaLink(item.id, null, null, 0)
-                                                                                : handleRemovePreventaLink(item.id, link.id)
-                                                                            }
-                                                                            style={{ background: 'none', border: 'none', color: C.gray, cursor: 'pointer', fontSize: '14px', lineHeight: 1, padding: '0 2px', flexShrink: 0 }}
-                                                                            title="Quitar este link"
-                                                                        >✕</button>
-                                                                    </div>
-                                                                ))}
-
-                                                                {/* Botón agregar */}
-                                                                {remaining > 0 && (
-                                                                    <button
-                                                                        onClick={() => handleOpenPreventaLink(item)}
-                                                                        style={{ alignSelf: 'flex-start', fontSize: '11px', padding: '4px 12px', borderRadius: '4px', border: 'none', backgroundColor: '#7B1FA2', color: C.white, cursor: 'pointer', fontWeight: 'bold' }}
-                                                                    >
-                                                                        {hasLinks ? `+ Agregar otra cotización (${remaining} restantes)` : '+ Vincular cotización'}
-                                                                    </button>
-                                                                )}
-                                                            </div>
-                                                        );
-                                                    })}
-                                                </div>
-                                            </div>
-                                        );
-                                    })()}
+                                    {seccionVinculoManual}
                                 </div>
                             );
                         })()}
