@@ -88,6 +88,26 @@ test('cola: seguimientos primero, después zona 1, estado y con nombre', () => {
     assert.deepStrictEqual(cola.map((x) => x.id), [6, 5, 4, 3, 2, 1]);
 });
 
+test('cola: la característica en foco va antes que todo (seguimientos y presentaciones)', () => {
+    const z1 = { prioridad: 1, caracteristica: '2477' };
+    const salto = { prioridad: 2, caracteristica: '2474', foco: true };
+    const cola = [
+        { id: 1, toca_hoy: 'cierre', desde: '2026-10-30', zona: z1 },
+        { id: 2, toca_hoy: 'presentacion', zona: z1, nombre: 'A', sumado_por_equipo: '2026-11-23T12:00:00.000Z' },
+        { id: 3, toca_hoy: 'presentacion', zona: salto, nombre: null },
+        { id: 4, toca_hoy: 'recordatorio', desde: '2026-11-10', zona: salto },
+    ].sort(L.compararCola);
+    assert.deepStrictEqual(cola.map((x) => x.id), [4, 3, 1, 2]);
+});
+
+test('foco: sale de leadsZona.json (Salto) y se ignora lo que no es característica', () => {
+    assert.strictEqual(L.enFoco(L.zonaDe('2474123456')), true);
+    assert.strictEqual(L.enFoco(L.zonaDe('2477123456')), false);
+    assert.strictEqual(L.enFoco(null), false);
+    assert.deepStrictEqual([...L.cargarFoco({ foco: ['2474', 'x', 341] })], ['2474', '341']);
+    assert.strictEqual(L.cargarFoco({}).size, 0);
+});
+
 test('resultado: no_contactar y ya_en_odoo no se pisan; sin_respuesta sí', () => {
     assert.strictEqual(L.errorResultado(null, 'interesado'), null);
     assert.strictEqual(L.errorResultado('sin_respuesta', 'interesado'), null);

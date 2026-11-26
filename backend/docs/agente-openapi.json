@@ -3677,7 +3677,7 @@
         ],
         "operationId": "listarLeads",
         "summary": "Posibles clientes (zona y altas manuales)",
-        "description": "Los que no están en Odoo, con celular y que no son Churn. Los de agenda: solo los de la zona (150 km de Pergamino). Los de `origen: manual` (dados de alta con `POST /leads`) **entran siempre**, aunque no estén en la agenda y aunque estén fuera de la zona. `para_hoy=true` es la **cola del día** ya ordenada: primero recordatorios y cierres, después presentaciones (zona 1 antes que 2, después estado de la agenda y con nombre primero); los manuales van en el grupo de su `toca_hoy` y su `zona.prioridad` (2 si su característica no está en el mapa). Mandá como mucho `meta.quedan_hoy`. `con_respuesta_pendiente=true` trae a los que contestaron y esperan respuesta. `origen` filtra por origen.",
+        "description": "Los que no están en Odoo, con celular y que no son Churn. Los de agenda: solo los de la zona (150 km de Pergamino). Los de `origen: manual` (dados de alta con `POST /leads`) **entran siempre**, aunque no estén en la agenda y aunque estén fuera de la zona. `para_hoy=true` es la **cola del día** ya ordenada: antes que nada los de la característica en foco (`zona.foco: true`, hoy Salto), y dentro de cada grupo primero recordatorios y cierres, después presentaciones (zona 1 antes que 2, después estado de la agenda y con nombre primero); los manuales van en el grupo de su `toca_hoy` y su `zona.prioridad` (2 si su característica no está en el mapa). Mandá como mucho `meta.quedan_hoy`. `con_respuesta_pendiente=true` trae a los que contestaron y esperan respuesta. `origen` filtra por origen.",
         "parameters": [
           {
             "name": "para_hoy",
@@ -7303,10 +7303,14 @@
               },
               "caracteristica": {
                 "type": "string"
+              },
+              "foco": {
+                "type": "boolean",
+                "description": "true si la característica está en el foco de `leadsZona.json` (hoy Salto, 2474): va antes que todos en la cola del día."
               }
             },
             "nullable": true,
-            "description": "Característica, localidad y prioridad según el mapa de zona. Un lead manual con una característica fuera del mapa trae `prioridad: 2` (solo para ordenar la cola), `caracteristica` y `localidad` = su ciudad (o null)."
+            "description": "Característica, localidad, prioridad y foco según el mapa de zona. Un lead manual con una característica fuera del mapa trae `prioridad: 2` (solo para ordenar la cola), `caracteristica` y `localidad` = su ciudad (o null)."
           },
           "estado_agenda": {
             "type": "string",
