@@ -199,7 +199,7 @@ function validarAccion(caso, accion, body = {}, rol, { ahora = new Date(), anter
     if (accion === 'no_retirado') {
         const dias = diasDesde(caso.estado_at, ahora);
         if (dias < DIAS_NO_RETIRADO) {
-            return { error: `Se marca como no retirado a los ${DIAS_NO_RETIRADO} días de avisarle (van ${dias})`, status: 422 };
+            return { error: `Se marca como no retirado a los ${DIAS_NO_RETIRADO} días de que quedó listo (van ${dias})`, status: 422 };
         }
         return { value: { estado: 'no_retirado', campos: {}, nota } };
     }
