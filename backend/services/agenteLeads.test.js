@@ -159,11 +159,23 @@ test('zonaLead: en el mapa igual que siempre; manual fuera del mapa = prioridad 
     assert.strictEqual(L.zonaLead({ phoneKey: '3815123456', origen: 'agenda' }), null);
 });
 
-test('ciudad del alta: la del body gana; si no, el mapa; si no, null', () => {
+test('ciudad del alta: la del body gana; si no, la zona; si no, el mapa nacional; si no, null', () => {
     assert.deepStrictEqual(L.ciudadAlta({ ciudad: null, phoneKey: '2477632211' }), { ciudad: 'Pergamino', inferida: true });
     assert.deepStrictEqual(L.ciudadAlta({ ciudad: 'Rojas', phoneKey: '2477632211' }), { ciudad: 'Rojas', inferida: true });
     assert.deepStrictEqual(L.ciudadAlta({ ciudad: null, phoneKey: '3415123456' }), { ciudad: 'Rosario', inferida: true });
-    assert.deepStrictEqual(L.ciudadAlta({ ciudad: null, phoneKey: '1123456789' }), { ciudad: null, inferida: false });
+    assert.deepStrictEqual(L.ciudadAlta({ ciudad: null, phoneKey: '3815123456' }), { ciudad: 'San Miguel de Tucumán', inferida: true });
+    assert.deepStrictEqual(L.ciudadAlta({ ciudad: null, phoneKey: '1123456789' }), { ciudad: 'Buenos Aires (AMBA)', inferida: true });
+    assert.deepStrictEqual(L.ciudadAlta({ ciudad: null, phoneKey: '9999123456' }), { ciudad: null, inferida: false });
+});
+
+test('localidad por característica: zona primero, después el mapa nacional de la más larga a la más corta', () => {
+    assert.strictEqual(L.localidadPorCaracteristica('2478123456'), 'Arrecifes / Capitán Sarmiento');
+    assert.strictEqual(L.localidadPorCaracteristica('2284123456'), 'Olavarría');
+    assert.strictEqual(L.localidadPorCaracteristica('2202123456'), 'González Catán');
+    assert.strictEqual(L.localidadPorCaracteristica('2201234567'), 'Merlo');
+    assert.strictEqual(L.localidadPorCaracteristica('2995123456'), 'Neuquén');
+    assert.strictEqual(L.localidadPorCaracteristica('12345'), null);
+    assert.strictEqual(L.localidadPorCaracteristica(null), null);
 });
 
 test('cola: un manual fuera del mapa va con las presentaciones de prioridad 2', () => {
