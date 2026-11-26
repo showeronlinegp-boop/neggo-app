@@ -5,8 +5,12 @@ const COMPANIES = ['neggo', 'preventas'];
 const ESTADOS = ['ingresado', 'en_proveedor', 'listo', 'rechazado', 'no_retirado', 'entregado'];
 const MOTIVOS = ['no_enciende', 'falla', 'roto', 'incompleto', 'otro'];
 const RESOLUCIONES = ['reparado', 'cambiado', 'nota_credito', 'rechazado'];
-// En la fase 1 el comprobante del cliente se escribe a mano (pos/venta llegan con el buscador de Odoo)
-const DOCS_CLIENTE_MANUALES = ['manual', 'sin_comprobante'];
+// Comprobante del cliente: ticket del PdV o venta de Odoo (elegidos por artículo), escrito a mano o ninguno
+const DOCS_CLIENTE = ['pos', 'venta', 'manual', 'sin_comprobante'];
+const DOCS_CLIENTE_ODOO = ['pos', 'venta'];
+// Compra al proveedor: orden de compra de Odoo o ingreso de mercadería de la app (elegidos por artículo), o a mano
+const DOCS_PROVEEDOR = ['compra_odoo', 'ingreso_app', 'manual'];
+const DOCS_PROVEEDOR_ELEGIDOS = ['compra_odoo', 'ingreso_app'];
 const DIAS_NO_RETIRADO = 30;
 
 // Qué rol puede hacer cada acción y desde qué estado
@@ -48,12 +52,20 @@ function fecha(v) {
     return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s ? NaN : s;
 }
 
-/** Comprobante del cliente escrito a mano: { cliente_doc_tipo, cliente_doc_nombre, cliente_doc_fecha }. */
+/**
+ * Comprobante del cliente: { cliente_doc_tipo, cliente_doc_odoo_id? (pos/venta), cliente_doc_nombre? y _fecha? (manual) }.
+ * De pos/venta el número y la fecha los completa el servicio leyendo Odoo (no se confía en lo que manda el navegador).
+ */
 function docCliente(body) {
     if (!('cliente_doc_tipo' in body)) return { value: {} };
     const tipo = body.cliente_doc_tipo || null;
     if (tipo === null) return { value: { cliente_doc_tipo: null, cliente_doc_nombre: null, cliente_doc_fecha: null, cliente_doc_odoo_id: null } };
-    if (!DOCS_CLIENTE_MANUALES.includes(tipo)) return { error: 'Tipo de comprobante inválido' };
+    if (!DOCS_CLIENTE.includes(tipo)) return { error: 'Tipo de comprobante inválido' };
+    if (DOCS_CLIENTE_ODOO.includes(tipo)) {
+        const id = entero(body.cliente_doc_odoo_id);
+        if (!id) return { error: 'Elegí la venta del cliente' };
+        return { value: { cliente_doc_tipo: tipo, cliente_doc_odoo_id: id, cliente_doc_nombre: null, cliente_doc_fecha: null } };
+    }
     if (tipo === 'sin_comprobante') {
         return { value: { cliente_doc_tipo: tipo, cliente_doc_nombre: null, cliente_doc_fecha: null, cliente_doc_odoo_id: null } };
     }
@@ -64,7 +76,11 @@ function docCliente(body) {
     return { value: { cliente_doc_tipo: tipo, cliente_doc_nombre: nombre, cliente_doc_fecha: f, cliente_doc_odoo_id: null } };
 }
 
-/** Proveedor y su comprobante: { supplier_id?, proveedor_nombre?, proveedor_remito?, proveedor_doc_fecha? }. */
+/**
+ * Proveedor y su comprobante: { supplier_id?, proveedor_nombre?, proveedor_doc_tipo?, proveedor_doc_ref_id?,
+ * proveedor_remito?, proveedor_doc_fecha? }. Con una compra elegida (OC o ingreso) el servicio completa número,
+ * fecha y, si no vino, el proveedor.
+ */
 function proveedor(body) {
     const value = {};
     if ('supplier_id' in body || 'proveedor_nombre' in body) {
@@ -79,7 +95,19 @@ function proveedor(body) {
         if (Number.isNaN(f)) return { error: 'La fecha de la compra al proveedor no es válida' };
         value.proveedor_doc_fecha = f;
     }
-    if ('proveedor_remito' in value || 'proveedor_doc_fecha' in value) {
+    if ('proveedor_doc_tipo' in body) {
+        const tipo = body.proveedor_doc_tipo || null;
+        if (tipo !== null && !DOCS_PROVEEDOR.includes(tipo)) return { error: 'Tipo de compra inválido' };
+        if (DOCS_PROVEEDOR_ELEGIDOS.includes(tipo)) {
+            const id = entero(body.proveedor_doc_ref_id);
+            if (!id) return { error: 'Elegí la compra al proveedor' };
+            Object.assign(value, { proveedor_doc_tipo: tipo, proveedor_doc_ref_id: id, proveedor_doc_nombre: null });
+        } else {
+            const manual = value.proveedor_remito || value.proveedor_doc_fecha;
+            Object.assign(value, { proveedor_doc_tipo: manual ? 'manual' : null, proveedor_doc_ref_id: null, proveedor_doc_nombre: null });
+        }
+    } else if ('proveedor_remito' in value || 'proveedor_doc_fecha' in value) {
+        // Compatibilidad con la fase 1: remito o fecha sueltos = compra escrita a mano
         value.proveedor_doc_tipo = value.proveedor_remito || value.proveedor_doc_fecha ? 'manual' : null;
     }
     return { value };
@@ -181,7 +209,8 @@ function validarAccion(caso, accion, body = {}, rol, { ahora = new Date(), anter
         if (prov.error) return { error: prov.error, status: 422 };
         const sid = 'supplier_id' in prov.value ? prov.value.supplier_id : caso.supplier_id;
         const pnombre = 'proveedor_nombre' in prov.value ? prov.value.proveedor_nombre : caso.proveedor_nombre;
-        if (!sid && !pnombre) return { error: 'Elegí a qué proveedor se lo das', status: 422 };
+        const compraElegida = DOCS_PROVEEDOR_ELEGIDOS.includes(prov.value.proveedor_doc_tipo); // trae el proveedor
+        if (!sid && !pnombre && !compraElegida) return { error: 'Elegí a qué proveedor se lo das', status: 422 };
         return { value: { estado: 'en_proveedor', campos: { ...doc.value, ...prov.value, derivado_at: ahora }, nota } };
     }
 
@@ -226,6 +255,6 @@ function accionPrincipal(estado) {
 }
 
 module.exports = {
-    COMPANIES, ESTADOS, MOTIVOS, RESOLUCIONES, ACCIONES, DIAS_NO_RETIRADO,
+    COMPANIES, ESTADOS, MOTIVOS, RESOLUCIONES, ACCIONES, DIAS_NO_RETIRADO, DOCS_CLIENTE_ODOO, DOCS_PROVEEDOR_ELEGIDOS,
     fecha, validarAlta, validarEdicion, validarAccion, accionPrincipal, diasDesde,
 };

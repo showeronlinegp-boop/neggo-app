@@ -76,3 +76,6 @@ CREATE TABLE IF NOT EXISTS rma_eventos (
 
 CREATE INDEX IF NOT EXISTS idx_rma_eventos_caso ON rma_eventos (caso_id);
 CREATE INDEX IF NOT EXISTS idx_rma_eventos_user ON rma_eventos (user_id);
+
+-- Fase 2: partner de Odoo del proveedor cuando la compra se eligió de una orden de compra
+ALTER TABLE rma_casos ADD COLUMN IF NOT EXISTS odoo_supplier_partner_id INTEGER;

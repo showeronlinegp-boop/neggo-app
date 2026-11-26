@@ -1,11 +1,12 @@
 // Garantías de clientes (módulo RMA, docs/plan-rma.md). Solo la base de la app: no escribe en Odoo.
-// Reglas y validación en rmaCasos.js. Lee Odoo solo para buscar clientes.
+// Reglas y validación en rmaCasos.js. Lee Odoo para buscar clientes y comprobantes (rmaOdooService.js).
 
 const fs = require('fs');
 const path = require('path');
 const pool = require('../config/database');
 const { callOdoo } = require('../config/odoo');
 const reglas = require('./rmaCasos');
+const comprobantes = require('./rmaOdooService');
 
 const SCHEMA = fs.readFileSync(path.join(__dirname, '..', 'sql', 'migrations', '072_rma.sql'), 'utf8');
 
@@ -39,6 +40,14 @@ const SELECT = `
       LEFT JOIN suppliers s ON s.id = c.supplier_id
       LEFT JOIN odoo_products_cache opc ON opc.odoo_id = c.odoo_product_id AND opc.company = c.company`;
 
+/** Columna DATE de pg (Date a la medianoche local) → 'YYYY-MM-DD', para que no se corra un día en el navegador. */
+function soloFecha(d) {
+    if (!d) return null;
+    if (!(d instanceof Date)) return String(d).slice(0, 10);
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 function formatear(r, ahora = new Date()) {
     const dias = reglas.diasDesde(r.estado_at, ahora);
     return {
@@ -65,15 +74,17 @@ function formatear(r, ahora = new Date()) {
             tipo: r.cliente_doc_tipo,
             odoo_id: r.cliente_doc_odoo_id,
             nombre: r.cliente_doc_nombre,
-            fecha: r.cliente_doc_fecha,
+            fecha: soloFecha(r.cliente_doc_fecha),
         },
         proveedor: {
             supplier_id: r.supplier_id,
             nombre: r.proveedor || null,
             doc_tipo: r.proveedor_doc_tipo,
+            doc_ref_id: r.proveedor_doc_ref_id,
+            odoo_partner_id: r.odoo_supplier_partner_id,
             doc_nombre: r.proveedor_doc_nombre,
             remito: r.proveedor_remito,
-            fecha: r.proveedor_doc_fecha,
+            fecha: soloFecha(r.proveedor_doc_fecha),
         },
         resolucion: r.resolucion,
         derivado_at: r.derivado_at,
@@ -174,6 +185,36 @@ async function nombreProveedor(supplierId, db) {
     return s.name;
 }
 
+/**
+ * Completa número y fecha de los comprobantes elegidos (ticket/venta de Odoo, OC o ingreso) releyéndolos,
+ * y el proveedor si no vino. Modifica `campos`.
+ */
+async function completarDocs(campos, company, productId, db) {
+    try {
+        if (reglas.DOCS_CLIENTE_ODOO.includes(campos.cliente_doc_tipo)) {
+            const v = await comprobantes.leerVenta(company, campos.cliente_doc_tipo, campos.cliente_doc_odoo_id, productId);
+            campos.cliente_doc_nombre = v.nombre;
+            campos.cliente_doc_fecha = v.fecha;
+        }
+        if (reglas.DOCS_PROVEEDOR_ELEGIDOS.includes(campos.proveedor_doc_tipo)) {
+            const c = await comprobantes.leerCompra(company, campos.proveedor_doc_tipo, campos.proveedor_doc_ref_id, productId, db);
+            campos.proveedor_doc_nombre = c.nombre;
+            if (!campos.proveedor_doc_fecha) campos.proveedor_doc_fecha = c.fecha;
+            campos.odoo_supplier_partner_id = c.proveedor.odoo_partner_id;
+            if (!campos.supplier_id && !campos.proveedor_nombre) {
+                campos.supplier_id = c.proveedor.supplier_id || null;
+                campos.proveedor_nombre = c.proveedor.supplier_id ? null : c.proveedor.nombre;
+            }
+        } else if ('proveedor_doc_tipo' in campos) {
+            campos.odoo_supplier_partner_id = null;
+        }
+    } catch (err) {
+        if (err instanceof comprobantes.ComprobanteError) throw new RmaError(err.message, err.status);
+        throw err;
+    }
+    return campos;
+}
+
 async function crear(body, userId, db = pool) {
     const { value, error } = reglas.validarAlta(body);
     if (error) throw new RmaError(error, 422);
@@ -182,6 +223,7 @@ async function crear(body, userId, db = pool) {
         'SELECT name, internal_ref FROM odoo_products_cache WHERE odoo_id = $1 AND company = $2', [value.odoo_product_id, value.company]);
     if (!prod) throw new RmaError(`Ese producto no está en el catálogo de ${value.company === 'neggo' ? 'Neggo' : 'Precompras'}`, 422);
     if (value.odoo_partner_id === PARTNER_ROTURAS) throw new RmaError('El cliente «RMA» es para roturas internas: elegí al cliente que lo trajo', 422);
+    await completarDocs(value, value.company, value.odoo_product_id, db);
 
     const campos = { ...value, producto_nombre: prod.name || `Producto ${value.odoo_product_id}`, producto_codigo: prod.internal_ref || null, created_by: userId || null };
     const cols = Object.keys(campos);
@@ -210,6 +252,7 @@ async function editar(id, body, db = pool) {
     const actual = await fila(id, db);
     const { value, error } = reglas.validarEdicion(actual.estado, body);
     if (error) throw new RmaError(error, 422);
+    await completarDocs(value, actual.company, actual.odoo_product_id, db);
     if (value.supplier_id) await nombreProveedor(value.supplier_id, db);
     const cols = Object.keys(value);
     await db.query(
@@ -234,7 +277,11 @@ async function accion(id, nombre, body, user, db = pool) {
         }
         const { value, error, status } = reglas.validarAccion(caso, nombre, body || {}, user?.role, { anterior });
         if (error) throw new RmaError(error, status);
+        await completarDocs(value.campos, caso.company, caso.odoo_product_id, client);
         if (value.campos.supplier_id) await nombreProveedor(value.campos.supplier_id, client);
+        if (nombre === 'derivar' && !value.campos.supplier_id && !value.campos.proveedor_nombre && !caso.supplier_id && !caso.proveedor_nombre) {
+            throw new RmaError('Esa compra no tiene proveedor: elegilo de la lista', 422);
+        }
 
         const campos = { ...value.campos, estado: value.estado };
         const cols = Object.keys(campos);
@@ -295,5 +342,5 @@ async function buscarClientes(q) {
 }
 
 module.exports = {
-    ensureSchema, listar, contar, detalle, crear, editar, accion, borrar, buscarProductos, buscarClientes, RmaError,
+    soloFecha, ensureSchema, listar, contar, detalle, crear, editar, accion, borrar, buscarProductos, buscarClientes, RmaError,
 };

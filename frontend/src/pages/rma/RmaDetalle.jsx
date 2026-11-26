@@ -13,6 +13,7 @@ import Modal from '../../components/common/Modal';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import ProductThumb from '../../components/common/ProductThumb';
 import * as Icon from '../../components/common/icons';
+import { BuscarVenta, BuscarCompra } from './BuscadoresComprobante';
 import {
     ESTADO_RMA, MOTIVOS_RMA, RESOLUCIONES_RMA, ACCION_RMA, ROLES_ACCION,
     codigoCaso, fmtFecha, fmtFechaHora, fmtDias, labelDe, textoComprobante, estiloTextarea, estiloLabel,
@@ -137,15 +138,97 @@ function CamposProveedor({ t, v, set, proveedores }) {
     );
 }
 
-/** Pasa el proveedor del formulario al formato de la API. */
+/** Boleta del cliente: elegida de las ventas del artículo o cargada a mano. */
+function SeccionComprobante({ t, c, v, setMany, set }) {
+    if (v.modoDoc === 'lista') {
+        return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <BuscarVenta company={c.company} productId={c.producto.odoo_product_id} partnerId={c.cliente.odoo_partner_id}
+                    elegida={v.venta} onElegir={(venta) => setMany({ venta })} />
+                <Button size="sm" variant="ghost" type="button" style={{ alignSelf: 'flex-start' }} onClick={() => setMany({ modoDoc: 'manual', venta: null })}>
+                    No está en la lista: lo cargo a mano
+                </Button>
+            </div>
+        );
+    }
+    return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <CamposComprobante t={t} v={v} set={set} />
+            <Button size="sm" variant="ghost" type="button" style={{ alignSelf: 'flex-start' }} onClick={() => setMany({ modoDoc: 'lista' })}>
+                Buscar en las ventas del artículo
+            </Button>
+        </div>
+    );
+}
+
+/** Compra al proveedor: elegida de las compras e ingresos del artículo, o proveedor a mano. */
+function SeccionProveedor({ t, c, v, setMany, set, proveedores, sugerir = false }) {
+    if (v.modoProv === 'lista') {
+        const fechaVenta = (v.modoDoc === 'lista' ? v.venta?.fecha : v.cliente_doc_fecha) || c.comprobante_cliente.fecha || null;
+        return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <BuscarCompra company={c.company} productId={c.producto.odoo_product_id} fechaVenta={fechaVenta}
+                    elegida={v.compra} onElegir={(compra) => setMany({ compra })} autoSugerir={sugerir && !v.compra} />
+                {v.compra && (
+                    <Input placeholder="Remito o factura del proveedor (opcional)" aria-label="Remito del proveedor" value={v.proveedor_remito || ''}
+                        onChange={(e) => set('proveedor_remito', e.target.value)} />
+                )}
+                <Button size="sm" variant="ghost" type="button" style={{ alignSelf: 'flex-start' }} onClick={() => setMany({ modoProv: 'manual', compra: null })}>
+                    No está en la lista: elijo el proveedor a mano
+                </Button>
+            </div>
+        );
+    }
+    return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <CamposProveedor t={t} v={v} set={set} proveedores={proveedores} />
+            <Button size="sm" variant="ghost" type="button" style={{ alignSelf: 'flex-start' }} onClick={() => setMany({ modoProv: 'lista' })}>
+                Buscar en las compras del artículo
+            </Button>
+        </div>
+    );
+}
+
+/** Boleta del cliente del formulario → API. */
+function bodyComprobante(v) {
+    if (v.modoDoc === 'lista') return v.venta ? { cliente_doc_tipo: v.venta.tipo, cliente_doc_odoo_id: v.venta.odoo_id } : {};
+    if (!v.cliente_doc_tipo) return {};
+    return { cliente_doc_tipo: v.cliente_doc_tipo, cliente_doc_nombre: v.cliente_doc_nombre, cliente_doc_fecha: v.cliente_doc_fecha };
+}
+
+/** Proveedor del formulario → API. Con una compra elegida, el proveedor lo completa el servidor. */
 function bodyProveedor(v) {
-    if (v.supplier_id === 'otro') return { supplier_id: null, proveedor_nombre: v.proveedor_nombre, proveedor_remito: v.proveedor_remito, proveedor_doc_fecha: v.proveedor_doc_fecha };
-    return { supplier_id: v.supplier_id ? Number(v.supplier_id) : null, proveedor_remito: v.proveedor_remito, proveedor_doc_fecha: v.proveedor_doc_fecha };
+    if (v.modoProv === 'lista') {
+        if (!v.compra) return {};
+        return { proveedor_doc_tipo: v.compra.tipo, proveedor_doc_ref_id: v.compra.ref_id, supplier_id: null, proveedor_nombre: null, proveedor_remito: v.proveedor_remito };
+    }
+    const comun = { proveedor_doc_tipo: 'manual', proveedor_remito: v.proveedor_remito, proveedor_doc_fecha: v.proveedor_doc_fecha };
+    if (v.supplier_id === 'otro') return { ...comun, supplier_id: null, proveedor_nombre: v.proveedor_nombre };
+    return { ...comun, supplier_id: v.supplier_id ? Number(v.supplier_id) : null };
+}
+
+const DOCS_ODOO = ['pos', 'venta'];
+const COMPRAS_ELEGIDAS = ['compra_odoo', 'ingreso_app'];
+
+function comprobanteListo(v) {
+    if (v.modoDoc === 'lista') return !!v.venta;
+    return !!v.cliente_doc_tipo && (v.cliente_doc_tipo !== 'manual' || !!(v.cliente_doc_nombre || '').trim());
+}
+
+function proveedorListo(v) {
+    if (v.modoProv === 'lista') return !!v.compra;
+    return (!!v.supplier_id && v.supplier_id !== 'otro') || (v.supplier_id === 'otro' && !!(v.proveedor_nombre || '').trim());
 }
 
 function valoresIniciales(c) {
+    const doc = c.comprobante_cliente;
+    const p = c.proveedor;
     return {
-        cliente_doc_tipo: c.comprobante_cliente.tipo || '',
+        modoDoc: doc.tipo && !DOCS_ODOO.includes(doc.tipo) ? 'manual' : 'lista',
+        venta: DOCS_ODOO.includes(doc.tipo) ? { tipo: doc.tipo, odoo_id: doc.odoo_id, nombre: doc.nombre, fecha: doc.fecha, cliente: {} } : null,
+        modoProv: p.doc_tipo === 'manual' || (!COMPRAS_ELEGIDAS.includes(p.doc_tipo) && p.nombre) ? 'manual' : 'lista',
+        compra: COMPRAS_ELEGIDAS.includes(p.doc_tipo) ? { tipo: p.doc_tipo, ref_id: p.doc_ref_id, nombre: p.doc_nombre } : null,
+        cliente_doc_tipo: DOCS_ODOO.includes(doc.tipo) ? '' : doc.tipo || '',
         cliente_doc_nombre: c.comprobante_cliente.nombre || '',
         cliente_doc_fecha: c.comprobante_cliente.fecha ? String(c.comprobante_cliente.fecha).slice(0, 10) : '',
         supplier_id: c.proveedor.supplier_id ? String(c.proveedor.supplier_id) : c.proveedor.nombre ? 'otro' : '',
@@ -200,6 +283,7 @@ export default function RmaDetalle() {
     const rol = user?.role;
     const puede = (accion) => (ROLES_ACCION[accion] || []).includes(rol);
     const set = (k, v) => setForm((x) => ({ ...x, [k]: v }));
+    const setMany = (obj) => setForm((x) => ({ ...x, ...obj }));
 
     const abrir = (nombre) => {
         setForm(c ? valoresIniciales(c) : {});
@@ -220,23 +304,43 @@ export default function RmaDetalle() {
         showToast(`Caso ${codigoCaso(r.data.id)}: ${ESTADO_RMA[r.data.estado]?.label || r.data.estado}`, 'success');
     };
 
-    const derivar = () => {
-        const extra = { ...bodyProveedor(form) };
-        if (form.cliente_doc_tipo) Object.assign(extra, { cliente_doc_tipo: form.cliente_doc_tipo, cliente_doc_nombre: form.cliente_doc_nombre, cliente_doc_fecha: form.cliente_doc_fecha });
-        enviarAccion('derivar', extra);
+    const derivar = () => enviarAccion('derivar', { ...bodyComprobante(form), ...bodyProveedor(form) });
+
+    const descargarConstancia = async () => {
+        setTrabajando(true);
+        try {
+            const res = await fetch(`/api/rma/${id}/constancia`, { headers: { Authorization: `Bearer ${api.getToken()}` } });
+            if (!res.ok) {
+                let msg = 'No se pudo armar la constancia';
+                try { msg = (await res.json()).error || msg; } catch { /* no era JSON */ }
+                throw new Error(msg);
+            }
+            const url = URL.createObjectURL(await res.blob());
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `garantia-${String(id).padStart(4, '0')}.pdf`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 5000);
+        } catch (err) {
+            showToast(err.message, 'error');
+        } finally {
+            setTrabajando(false);
+        }
     };
 
     const guardarDatos = async () => {
         setTrabajando(true);
         setErrorModal(null);
         const body = {
+            ...bodyComprobante(form),
             ...bodyProveedor(form),
             numero_serie: form.numero_serie,
             cliente_telefono: form.cliente_telefono,
             motivo: form.motivo,
             motivo_detalle: form.motivo_detalle,
         };
-        if (form.cliente_doc_tipo) Object.assign(body, { cliente_doc_tipo: form.cliente_doc_tipo, cliente_doc_nombre: form.cliente_doc_nombre, cliente_doc_fecha: form.cliente_doc_fecha });
         const r = await api.patch(`/rma/${id}`, body);
         setTrabajando(false);
         if (!r.success) { setErrorModal(r.error || 'No se pudieron guardar los datos'); return; }
@@ -279,11 +383,10 @@ export default function RmaDetalle() {
     const resolucion = c.resolucion ? labelDe(RESOLUCIONES_RMA, c.resolucion) : null;
     const motivo = [labelDe(MOTIVOS_RMA, c.motivo), c.motivo_detalle].filter(Boolean).join(': ');
     const proveedorTexto = c.proveedor.nombre
-        ? [c.proveedor.nombre, c.proveedor.remito, c.proveedor.fecha ? fmtFecha(c.proveedor.fecha) : null].filter(Boolean).join(' · ')
+        ? [c.proveedor.nombre, c.proveedor.doc_nombre, c.proveedor.remito, c.proveedor.fecha ? fmtFecha(c.proveedor.fecha) : null].filter(Boolean).join(' · ')
         : null;
 
-    const derivarListo = (form.cliente_doc_tipo && (form.cliente_doc_tipo !== 'manual' || (form.cliente_doc_nombre || '').trim()))
-        && ((form.supplier_id && form.supplier_id !== 'otro') || (form.supplier_id === 'otro' && (form.proveedor_nombre || '').trim()));
+    const derivarListo = comprobanteListo(form) && proveedorListo(form);
 
     const lbl = estiloLabel(t);
 
@@ -309,7 +412,12 @@ export default function RmaDetalle() {
                         </div>
                     </div>
                 </div>
-                <Badge tone={est.tone} style={{ fontSize: t.font.size.base, padding: '6px 14px' }}>{est.label}</Badge>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: isMobile ? 'flex-start' : 'flex-end', gap: 10 }}>
+                    <Badge tone={est.tone} style={{ fontSize: t.font.size.base, padding: '6px 14px' }}>{est.label}</Badge>
+                    <Button size="sm" variant="secondary" leftIcon={<Icon.Download size={14} />} disabled={trabajando} onClick={descargarConstancia}>
+                        Constancia para el cliente
+                    </Button>
+                </div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'minmax(0, 1.5fr) minmax(300px, 1fr)', gap: 20, alignItems: 'start' }}>
@@ -403,11 +511,11 @@ export default function RmaDetalle() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
                     <div>
                         <span style={lbl}>Comprobante de compra del cliente</span>
-                        <CamposComprobante t={t} v={form} set={set} />
+                        <SeccionComprobante t={t} c={c} v={form} set={set} setMany={setMany} />
                     </div>
                     <div>
                         <span style={lbl}>Proveedor al que se lo das</span>
-                        <CamposProveedor t={t} v={form} set={set} proveedores={proveedores} />
+                        <SeccionProveedor t={t} c={c} v={form} set={set} setMany={setMany} proveedores={proveedores} sugerir />
                     </div>
                     <div>
                         <span style={lbl}>Nota (opcional)</span>
@@ -477,16 +585,16 @@ export default function RmaDetalle() {
             {/* Editar datos */}
             <Modal open={modal === 'editar'} onClose={() => setModal(null)} title="Editar datos del caso" width={620}
                 footer={<Pie onCancelar={() => setModal(null)} onConfirmar={guardarDatos} label="Guardar"
-                    deshabilitado={(form.cliente_doc_tipo === 'manual' && !(form.cliente_doc_nombre || '').trim()) || (form.motivo === 'otro' && !(form.motivo_detalle || '').trim())}
+                    deshabilitado={(form.modoDoc === 'manual' && form.cliente_doc_tipo === 'manual' && !(form.cliente_doc_nombre || '').trim()) || (form.motivo === 'otro' && !(form.motivo_detalle || '').trim())}
                     trabajando={trabajando} />}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
                     <div>
                         <span style={lbl}>Comprobante de compra del cliente</span>
-                        <CamposComprobante t={t} v={form} set={set} />
+                        <SeccionComprobante t={t} c={c} v={form} set={set} setMany={setMany} />
                     </div>
                     <div>
                         <span style={lbl}>Proveedor</span>
-                        <CamposProveedor t={t} v={form} set={set} proveedores={proveedores} />
+                        <SeccionProveedor t={t} c={c} v={form} set={set} setMany={setMany} proveedores={proveedores} />
                     </div>
                     <div>
                         <span style={lbl}>Qué le pasa</span>

@@ -169,10 +169,13 @@ Todo por `callOdoo` de `config/odoo.js`, con `allowed_company_ids` y `statement_
 - Bandeja, detalle, historial.
 - Prueba: 3 casos de punta a punta en localhost (uno reparado, uno rechazado, uno de mostrador).
 
-**Fase 2 — Vínculo con Odoo e Ingreso**
-- Los dos buscadores de la sección 4 reemplazan el texto libre (el manual queda como salida).
-- Ingreso de mercadería empieza a pedir/guardar `comprobante_numero` (hoy vacío en los 57 ingresos).
-- Constancia de ingreso para el cliente (PDF con n.º de caso, producto, motivo, fecha) para imprimir o mandar por WhatsApp a mano.
+**Fase 2 — Búsqueda por artículo (hecha 2026-11-26)**
+- Decisión de Mariano: se busca por **artículo**. En el alta se elige el producto y aparece quién lo compró (tickets del PdV y ventas de Odoo de los últimos 2 años, filtrables por cliente, ticket o factura); tocar la venta carga el cliente y la boleta. Si no aparece, cliente y comprobante a mano.
+- Del lado proveedor, las compras del artículo: órdenes de compra de Odoo + ingresos de mercadería de la app (una sola fila si el ingreso recibió esa OC). Se sugiere la última compra anterior a la venta. Con la compra elegida el proveedor se completa solo (por los ingresos o por el nombre del proveedor en la app).
+- El servidor relee el comprobante elegido (empresa y que tenga el artículo) y guarda número y fecha: no confía en el navegador.
+- Ingreso de mercadería **no se toca**: el número de comprobante no hace falta porque se busca por artículo.
+- Constancia de ingreso en PDF (A5) para imprimir o mandar por WhatsApp a mano.
+- API: `GET /api/rma/ventas`, `GET /api/rma/compras`, `GET /api/rma/:id/constancia`. Columna nueva `odoo_supplier_partner_id` (en la misma 072).
 
 **Fase 3 — Robustez y números**
 - Fotos al ingresar (`rma_fotos`, la cámara del celu necesita HTTPS).

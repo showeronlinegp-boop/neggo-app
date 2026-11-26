@@ -31,7 +31,20 @@ assert.deepStrictEqual(
         validarAlta({ ...base, cliente_doc_tipo: 'manual', cliente_doc_nombre: ' Fact B 0004-00018231 ', cliente_doc_fecha: '2026-10-01' }).value),
     { cliente_doc_tipo: 'manual', cliente_doc_nombre: 'Fact B 0004-00018231', cliente_doc_fecha: '2026-10-01' });
 assert.strictEqual(validarAlta({ ...base, cliente_doc_tipo: 'sin_comprobante', cliente_doc_nombre: 'x' }).value.cliente_doc_nombre, null);
-assert.ok(validarAlta({ ...base, cliente_doc_tipo: 'pos' }).error, 'pos llega con el buscador de Odoo (fase 2)');
+assert.strictEqual(validarAlta({ ...base, cliente_doc_tipo: 'pos' }).error, 'Elegí la venta del cliente');
+assert.ok(validarAlta({ ...base, cliente_doc_tipo: 'otro' }).error);
+{
+    const v = validarAlta({ ...base, cliente_doc_tipo: 'pos', cliente_doc_odoo_id: '2596', cliente_doc_nombre: 'trucho' }).value;
+    assert.deepStrictEqual([v.cliente_doc_tipo, v.cliente_doc_odoo_id, v.cliente_doc_nombre], ['pos', 2596, null], 'el número lo pone el servicio');
+}
+
+// Compra al proveedor elegida (OC de Odoo o ingreso de la app)
+assert.strictEqual(validarEdicion('ingresado', { proveedor_doc_tipo: 'compra_odoo' }).error, 'Elegí la compra al proveedor');
+assert.deepStrictEqual(validarEdicion('ingresado', { proveedor_doc_tipo: 'compra_odoo', proveedor_doc_ref_id: '34', proveedor_remito: 'R-9' }).value,
+    { proveedor_remito: 'R-9', proveedor_doc_tipo: 'compra_odoo', proveedor_doc_ref_id: 34, proveedor_doc_nombre: null });
+assert.deepStrictEqual(validarEdicion('ingresado', { proveedor_doc_tipo: 'manual', proveedor_remito: '' }).value,
+    { proveedor_remito: null, proveedor_doc_tipo: null, proveedor_doc_ref_id: null, proveedor_doc_nombre: null });
+assert.ok(validarEdicion('ingresado', { proveedor_doc_tipo: 'factura' }).error);
 
 // Edición
 assert.ok(validarEdicion('ingresado', {}).error);
@@ -55,6 +68,12 @@ assert.strictEqual(der.campos.proveedor_doc_tipo, 'manual');
 assert.strictEqual(der.campos.derivado_at, AHORA);
 assert.ok(validarAccion({ ...ingresado, cliente_doc_tipo: 'manual', proveedor_nombre: 'Babu' }, 'derivar', {}, 'operador').value, 'usa lo ya cargado');
 assert.strictEqual(validarAccion({ ...ingresado, estado: 'en_proveedor' }, 'derivar', {}, 'admin').status, 409);
+{
+    const d = validarAccion(ingresado, 'derivar', { cliente_doc_tipo: 'venta', cliente_doc_odoo_id: 3762, proveedor_doc_tipo: 'ingreso_app', proveedor_doc_ref_id: 48 }, 'operador').value;
+    assert.strictEqual(d.estado, 'en_proveedor', 'con la compra elegida el proveedor lo completa el servicio');
+    assert.strictEqual(d.campos.proveedor_doc_ref_id, 48);
+    assert.strictEqual(d.campos.cliente_doc_odoo_id, 3762);
+}
 
 // Volvió del proveedor
 const enProv = { estado: 'en_proveedor', estado_at: '2026-11-20T10:00:00Z' };
