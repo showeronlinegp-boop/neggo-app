@@ -147,6 +147,25 @@ async function updateProductPrices(productId, cost, salePrice, companyKey, categ
 }
 
 /**
+ * Escribe costo y/o precio de venta de un producto, solo los campos que vienen (nota 271).
+ * A diferencia de updateProductPrices, un costo vacío no se manda (no lo pisa con 0).
+ *
+ * @param {number} productId — product.product id
+ * @param {{standard_price?: number|null, list_price?: number|null}} campos
+ * @param {string} companyKey — 'neggo' | 'preventas'
+ */
+async function writeProductPrices(productId, campos, companyKey) {
+    const vals = {};
+    for (const k of ['standard_price', 'list_price']) {
+        const v = campos[k];
+        if (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) vals[k] = Number(v);
+    }
+    if (Object.keys(vals).length === 0) return false;
+    const companyId = await resolveCompanyId(companyKey);
+    return callOdoo('product.product', 'write', [[productId], vals], withCompany(companyId));
+}
+
+/**
  * Trae el árbol de categorías de productos de Odoo para una empresa.
  * Usa el campo complete_name que incluye la ruta completa (ej: "All / Electrónica / Audio").
  *
@@ -1845,6 +1864,7 @@ module.exports = {
     getProducts,
     getProductById,
     updateProductPrices,
+    writeProductPrices,
     updateProductQty,
     createProduct,
     getProductCategories,

@@ -68,6 +68,7 @@ app.use('/api/scraping', require('./routes/scraping'));
 
 // Agente 03: Integración Odoo — productos cache y sync
 app.use('/api/products', require('./routes/products'));
+app.use('/api/precios-masivos', require('./routes/preciosMasivos'));
 
 // Agente 06: Mappings y alertas
 app.use('/api/mappings', require('./routes/productMappings'));
