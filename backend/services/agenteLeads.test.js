@@ -174,6 +174,9 @@ test('localidad por característica: zona primero, después el mapa nacional de 
     assert.strictEqual(L.localidadPorCaracteristica('2202123456'), 'González Catán');
     assert.strictEqual(L.localidadPorCaracteristica('2201234567'), 'Merlo');
     assert.strictEqual(L.localidadPorCaracteristica('2995123456'), 'Neuquén');
+    // Concordia y Santiago del Estero tienen números locales que empiezan con 4 y 5
+    assert.strictEqual(L.localidadPorCaracteristica('3454123456'), 'Concordia');
+    assert.strictEqual(L.localidadPorCaracteristica('3855123456'), 'Santiago del Estero');
     assert.strictEqual(L.localidadPorCaracteristica('12345'), null);
     assert.strictEqual(L.localidadPorCaracteristica(null), null);
 });
