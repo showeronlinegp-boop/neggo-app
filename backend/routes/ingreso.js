@@ -774,7 +774,7 @@ router.patch('/:ingresoId/items/:itemId/preventa-link', authenticate, async (req
 // =============================================
 router.post('/:ingresoId/items/:itemId/preventa-links', authenticate, async (req, res) => {
     const { ingresoId, itemId } = req.params;
-    const { preventas_product_id, preventas_product_name, quotation_id, quotation_name, client, qty } = req.body;
+    const { preventas_product_id, preventas_product_name, quotation_id, quotation_name, client, qty, unit_price } = req.body;
 
     try {
         const { rows: [item] } = await pool.query(
@@ -809,6 +809,8 @@ router.post('/:ingresoId/items/:itemId/preventa-links', authenticate, async (req
             quotation_id:   quotation_id   || null,
             quotation_name: quotation_name || null,
             client:         client         || null,
+            // Precio de venta de la línea de la cotización (para compararlo con el costo)
+            unit_price: unit_price != null && !isNaN(parseFloat(unit_price)) ? parseFloat(unit_price) : null,
             qty: linkQty,
         };
 

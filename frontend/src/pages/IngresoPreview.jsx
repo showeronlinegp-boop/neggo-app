@@ -2286,6 +2286,7 @@ function PreventaLinkModal({ item, quotations, loading, incluyeOrdenes, onSave, 
             quotation_id:   selected.quotation?.id   || null,
             quotation_name: selected.quotation?.name || null,
             client:         selected.quotation?.client || null,
+            unit_price:     selected.unit_price != null ? selected.unit_price : null,
             qty: q,
         });
     };
@@ -3073,6 +3074,26 @@ export default function IngresoPreview() {
         if (activeTab === 'preventa') loadPreventaItems();
     }, [activeTab, loadPreventaItems]);
 
+    // Vínculos manuales viejos no guardaron el precio de venta: lo buscamos una vez en las
+    // cotizaciones/órdenes de Odoo (clave cotización|producto) para poder comparar con el costo.
+    const [preciosVinculos, setPreciosVinculos] = useState(null);
+    const faltaPrecioVinculo = items.some(i => (i.preventa_links || []).some(l => l.unit_price == null && l.quotation_id));
+    useEffect(() => {
+        if (activeTab !== 'preventa' || !faltaPrecioVinculo || preciosVinculos) return;
+        let cancelado = false;
+        api.get('/preventas/odoo-quotations?incluir_ordenes=1')
+            .then(res => {
+                if (cancelado) return;
+                const mapa = {};
+                for (const q of (res.success ? res.data || [] : [])) {
+                    for (const l of (q.lines || [])) mapa[`${q.id}|${l.product_id}`] = l.unit_price;
+                }
+                setPreciosVinculos(mapa);
+            })
+            .catch(() => { if (!cancelado) setPreciosVinculos({}); });
+        return () => { cancelado = true; };
+    }, [activeTab, faltaPrecioVinculo, preciosVinculos]);
+
     // Carga proactiva del match de preventa para mostrar el tag en todas las pestañas
     useEffect(() => {
         if (!loading && ingreso && !preventaLoaded) loadPreventaItems();
@@ -3400,6 +3421,12 @@ export default function IngresoPreview() {
                         const totalLinked = links.reduce((s, l) => s + (l.qty || 0), 0);
                         const remaining   = item.cantidad - totalLinked;
                         const hasLinks    = links.length > 0;
+                        // Costo de compra por unidad, con el descuento del ítem o del ingreso
+                        const dtoItem   = item.discount_override != null
+                            ? parseFloat(item.discount_override)
+                            : parseFloat(ingreso.default_discount || 0);
+                        const packItem  = Math.max(1, parseInt(item.pack_size || 1, 10));
+                        const costoItem = Math.round(parseFloat(item.precio_unitario || 0) / packItem * (1 - (dtoItem || 0) / 100) * 100) / 100;
 
                         return (
                             <div key={item.id} style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '10px 14px', backgroundColor: hasLinks ? '#F9FBE7' : C.white, border: `1px solid ${hasLinks ? '#C5E1A5' : C.border}`, borderRadius: '6px', fontSize: '13px' }}>
@@ -3408,6 +3435,12 @@ export default function IngresoPreview() {
                                     {item.codigo && <span style={{ fontFamily: 'monospace', fontSize: '11px', backgroundColor: '#ECEFF1', padding: '2px 6px', borderRadius: '3px', color: '#455A64' }}>{item.codigo}</span>}
                                     <span style={{ flex: 1, fontWeight: 'bold', color: C.text }}>{item.descripcion}</span>
                                     <span style={{ color: C.gray, fontSize: '12px', fontFamily: 'monospace' }}>x{item.cantidad}</span>
+                                    {costoItem > 0 && (
+                                        <span style={{ color: C.gray, fontSize: '12px' }}>
+                                            Costo: <strong style={{ color: C.text, fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums' }}>${Number(costoItem).toLocaleString('es-AR')}</strong>
+                                            {dtoItem > 0 && <span style={{ fontSize: '10px' }}> ({dtoItem}% dto)</span>}
+                                        </span>
+                                    )}
                                     {hasLinks && (
                                         <span style={{ fontSize: '11px', fontWeight: 'bold', color: remaining === 0 ? C.success : C.warning }}>
                                             {totalLinked}/{item.cantidad} asignadas
@@ -3421,6 +3454,34 @@ export default function IngresoPreview() {
                                         <span style={{ color: '#2E7D32', flexShrink: 0 }}>✅</span>
                                         <span style={{ flex: 1, color: '#2E7D32', fontWeight: 'bold' }}>{link.preventas_product_name || '—'}</span>
                                         {link.quotation_name && <span style={{ color: C.gray, fontSize: '11px' }}>{link.quotation_name}{link.client ? ` · ${link.client}` : ''}</span>}
+                                        {(() => {
+                                            // Precio de venta: el guardado en el vínculo o, en los viejos, el de la línea en Odoo
+                                            const precioRaw = link.unit_price != null
+                                                ? link.unit_price
+                                                : preciosVinculos?.[`${link.quotation_id}|${link.preventas_product_id}`];
+                                            const precio = parseFloat(precioRaw || 0);
+                                            if (!(precio > 0)) {
+                                                if (link.unit_price == null && link.quotation_id && !preciosVinculos) {
+                                                    return <span style={{ color: C.gray, fontSize: '11px', flexShrink: 0 }}>⏳ precio</span>;
+                                                }
+                                                return null;
+                                            }
+                                            const margen = costoItem > 0 ? Math.round((precio - costoItem) / costoItem * 100) : null;
+                                            const margenColor = margen === null ? C.gray
+                                                : margen >= 20 ? '#2E7D32'
+                                                : margen >= 0  ? '#E65100'
+                                                : C.error;
+                                            return (
+                                                <span title="Costo de compra → precio de venta en la cotización (margen sobre el costo)" style={{ fontSize: '11px', fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums', display: 'flex', gap: '4px', alignItems: 'center', flexShrink: 0 }}>
+                                                    {costoItem > 0 && <span style={{ color: C.gray }}>${Number(costoItem).toLocaleString('es-AR')}</span>}
+                                                    {costoItem > 0 && <span style={{ color: C.gray }}>→</span>}
+                                                    <span style={{ color: C.blue, fontWeight: 'bold' }}>${Number(precio).toLocaleString('es-AR')}</span>
+                                                    {margen !== null && (
+                                                        <span style={{ color: margenColor, fontWeight: 'bold' }}>({margen >= 0 ? '+' : ''}{margen}%)</span>
+                                                    )}
+                                                </span>
+                                            );
+                                        })()}
                                         <span style={{ color: C.text, fontFamily: 'monospace', fontWeight: 'bold', flexShrink: 0 }}>x{link.qty}</span>
                                         <button
                                             onClick={() => link.legacy
