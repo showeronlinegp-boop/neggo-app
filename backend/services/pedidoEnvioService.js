@@ -43,7 +43,8 @@ const SCHEMA_041 = fs.readFileSync(
 
 const ESTADOS = ['pendiente', 'armando', 'armado', 'controlando', 'saldado'];
 const COMPANIES = new Set(['neggo', 'preventas']);
-const SOLAPAS = new Set(['pedidos', 'esperando_pago', 'pendientes']);
+// facturados (nota 277): los que ya salieron por factura o POS, sólo para consultar su armado
+const SOLAPAS = new Set(['pedidos', 'esperando_pago', 'pendientes', 'facturados']);
 // Pedido de pendientes vivo en Odoo (cotización todavía sin confirmar ni cancelar)
 const PENDIENTES_VIVOS = ['draft', 'sent'];
 const MOTIVOS = new Set(['archivado', 'reponer', 'faltante']);
@@ -1294,6 +1295,11 @@ function condicionesListado({ solapa = 'pedidos', companies, q = '', dias = null
             AND COALESCE(e.pendientes_odoo_state, 'draft') = ANY($${params.length}::text[])`);
         return { where, params };
     }
+    if (solapa === 'facturados') {
+        // Historial: lo que se resolvió en Odoo con factura o POS. No se arma más, sólo se consulta.
+        where.push(sqlFueraPorFacturaOPos());
+        return { where, params };
+    }
     // Factura o POS en Odoo: ya no se arma/controla acá.
     where.push(`NOT ${sqlFueraPorFacturaOPos()}`);
     // Cancelada en Odoo (aunque acá haya quedado armada o controlada): no se lista
@@ -1313,12 +1319,13 @@ function condicionesListado({ solapa = 'pedidos', companies, q = '', dias = null
 function ordenListado(orden, solapa) {
     // En "Esperando pago" la fecha que manda es la del envío de la cotización
     const fecha = solapa === 'esperando_pago' ? 'x.cotizacion_enviada_at' : 'x.date_order';
-    const cola = `CASE WHEN x.estado = 'saldado' THEN 1 ELSE 0 END`;
+    // En Facturados todos están cerrados: no hay cola de controlados al final
+    const cola = solapa === 'facturados' ? '' : `CASE WHEN x.estado = 'saldado' THEN 1 ELSE 0 END, `;
     const ordenes = {
-        viejos: `${cola}, ${fecha} ASC NULLS LAST, x.id ASC`,
-        nuevos: `${cola}, ${fecha} DESC NULLS LAST, x.id DESC`,
-        monto: `${cola}, x.amount_total DESC NULLS LAST, x.id ASC`,
-        unidades: `${cola}, qty_pedida DESC, x.id ASC`,
+        viejos: `${cola}${fecha} ASC NULLS LAST, x.id ASC`,
+        nuevos: `${cola}${fecha} DESC NULLS LAST, x.id DESC`,
+        monto: `${cola}x.amount_total DESC NULLS LAST, x.id ASC`,
+        unidades: `${cola}qty_pedida DESC, x.id ASC`,
     };
     return ordenes[orden] || ordenes.viejos;
 }
