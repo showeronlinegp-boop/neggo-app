@@ -11,6 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const pool = require('../config/database');
+const precompraArmado = require('./precompraArmadoService');
 const odooService = require('./odooService');
 
 const SCHEMA_032 = fs.readFileSync(
@@ -1397,14 +1398,32 @@ async function listar({
         listaParams
     );
 
+    let conIngresos = rows;
+    try {
+        conIngresos = await precompraArmado.completarListado(rows);
+    } catch (err) {
+        console.warn(`⚠️ Armado: no se pudo cruzar con los ingresos de Precompra: ${err.message}`);
+    }
+
     return {
-        items: rows.map((r) => ({ ...r, tab: tabDeEstado(r.estado) })),
+        items: conIngresos.map((r) => ({ ...r, tab: tabDeEstado(r.estado) })),
         conteos,
         total: est === 'todos' ? conteos.todos : conteos[est],
         solapas,
         offset: off,
         limit: lim,
     };
+}
+
+// Nota 274: en pedidos de Preventas, qué líneas ya entraron en un ingreso asignado a la cotización.
+// Si falla, el pedido se muestra igual.
+async function conPrecompra(envio) {
+    try {
+        return await precompraArmado.completarPedido(envio);
+    } catch (err) {
+        console.warn(`⚠️ Armado: no se pudo cruzar ${envio.odoo_order_name} con los ingresos de Precompra: ${err.message}`);
+        return envio;
+    }
 }
 
 async function obtener(id, { syncOdoo = false } = {}) {
@@ -1421,7 +1440,7 @@ async function obtener(id, { syncOdoo = false } = {}) {
     );
     // Los que se trajeron antes de excluir las líneas de envío siguen en la tabla hasta el próximo sync
     const items = rows.filter((it) => !esLineaEnvio(it));
-    const base = { ...envio, items, preview: previewSaldar(items) };
+    const base = await conPrecompra({ ...envio, items, preview: previewSaldar(items) });
 
     const faltaEnvio1 = base.estado === 'armando'
         && (!base.odoo_picking_id || !odooYaConfirmada(base.odoo_state));
