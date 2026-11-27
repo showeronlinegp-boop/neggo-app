@@ -61,6 +61,47 @@ function recortar(asignaciones, tope) {
 }
 
 /**
+ * Nota 276: reconstruye lo tildado en la tarjeta de Preventa cuando solo quedó el total
+ * (renglones tildados antes de la nota 274). Repite lo que muestra la tarjeta al abrirla:
+ * junta las líneas del mismo cliente, estado y producto, y reparte el total en orden.
+ * Sin I/O.
+ * @param {Array} cotizaciones — las de preventa-odoo-match para el renglón, en el mismo orden
+ * @param {number} confirmado — preventa_qty_confirmed del renglón
+ */
+function asignacionesDesdeTarjeta(cotizaciones, confirmado) {
+    const grupos = new Map();
+    for (const c of cotizaciones || []) {
+        const clave = c.product_id
+            ? `${c.client || ''}|||${c.state}|||${c.product_id}`
+            : `${c.client || ''}|||${c.state}|||__line_${c.line_id}`;
+        if (!grupos.has(clave)) grupos.set(clave, []);
+        grupos.get(clave).push(c);
+    }
+    let queda = Math.max(0, entero(confirmado));
+    const out = [];
+    for (const lineas of grupos.values()) {
+        if (queda <= 0) break;
+        const totalGrupo = lineas.reduce((s, l) => s + entero(l.quantity), 0);
+        let delGrupo = Math.min(queda, totalGrupo);
+        queda -= delGrupo;
+        for (const l of lineas) {
+            if (delGrupo <= 0) break;
+            const toma = Math.min(delGrupo, entero(l.quantity));
+            if (toma <= 0) continue;
+            out.push({
+                quotation_id: entero(l.quotation_id),
+                quotation_name: l.quotation_name || null,
+                client: l.client || null,
+                preventas_product_id: entero(l.product_id) || null,
+                qty: toma,
+            });
+            delGrupo -= toma;
+        }
+    }
+    return normalizarAsignaciones(out);
+}
+
+/**
  * Lo que un renglón de ingreso asignó a cotizaciones. Los tildes de la tarjeta mandan;
  * si no hay, se usan los vínculos manuales ya repartidos (shares de capPreventaShares).
  * El tope es lo separado para Precompra en todo el código (puede estar en varios renglones).
@@ -209,6 +250,7 @@ async function completarListado(rows, db = pool) {
 
 module.exports = {
     normalizarAsignaciones,
+    asignacionesDesdeTarjeta,
     asignacionesDeRenglon,
     cruzarLineas,
     asignacionesDeOrdenes,

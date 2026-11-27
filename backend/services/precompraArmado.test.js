@@ -2,7 +2,7 @@
 // Sin base ni Odoo. node backend/services/precompraArmado.test.js
 
 const assert = require('assert');
-const { normalizarAsignaciones, asignacionesDeRenglon, cruzarLineas } = require('./precompraArmadoService');
+const { normalizarAsignaciones, asignacionesDesdeTarjeta, asignacionesDeRenglon, cruzarLineas } = require('./precompraArmadoService');
 
 // normalizarAsignaciones: une repetidos, descarta basura y respeta el tope
 {
@@ -66,6 +66,21 @@ const { normalizarAsignaciones, asignacionesDeRenglon, cruzarLineas } = require(
     const { porItem, resumen } = cruzarLineas([{ id: 1, odoo_product_id: 1, qty_pedida: 1 }], []);
     assert.strictEqual(porItem.size, 0);
     assert.strictEqual(resumen.completas + resumen.parciales, 0);
+}
+
+// asignacionesDesdeTarjeta (nota 276): reparte el total como la tarjeta, juntando el mismo cliente
+{
+    const cots = [
+        { quotation_id: 3366, quotation_name: 'S03366', client: 'Nuria', state: 'sent', line_id: 1, product_id: 45199, quantity: 1 },
+        { quotation_id: 4000, quotation_name: 'S04000', client: 'Ana', state: 'sent', line_id: 2, product_id: 45199, quantity: 2 },
+        { quotation_id: 4100, quotation_name: 'S04100', client: 'Nuria', state: 'sent', line_id: 3, product_id: 45199, quantity: 2 },
+        { quotation_id: 4200, quotation_name: 'S04200', client: 'Leo', state: 'sent', line_id: 4, product_id: 45199, quantity: 5 },
+    ];
+    // Nuria (3366 + 4100) va primero como una sola fila, después Ana
+    const r = asignacionesDesdeTarjeta(cots, 4);
+    assert.deepStrictEqual(r.map(a => [a.quotation_id, a.qty]), [[3366, 1], [4100, 2], [4000, 1]]);
+    assert.deepStrictEqual(asignacionesDesdeTarjeta(cots, 0), []);
+    assert.strictEqual(asignacionesDesdeTarjeta(cots, 99).reduce((s, a) => s + a.qty, 0), 10);
 }
 
 console.log('✅ precompraArmado: todos los tests pasan');
