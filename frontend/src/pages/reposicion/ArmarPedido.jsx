@@ -39,6 +39,42 @@ const ETIQUETA_ACCESO = {
     pdf: 'Solo PDF',
 };
 
+// Columna de proveedores minimizada a una franja fina (nota #267); se recuerda en este navegador
+const PROVEEDORES_MIN_KEY = 'neggo.reposicion.proveedoresMinimizado';
+
+function leerProveedoresMinimizado() {
+    try { return localStorage.getItem(PROVEEDORES_MIN_KEY) === '1'; } catch { return false; }
+}
+
+// Iniciales para la franja minimizada: «Impotekno» → «IM», «El Renacer» → «ER»
+function iniciales(nombre) {
+    const palabras = String(nombre || '').trim().split(/\s+/).filter(Boolean);
+    if (palabras.length === 0) return '?';
+    if (palabras.length === 1) return palabras[0].slice(0, 2).toUpperCase();
+    return (palabras[0][0] + palabras[1][0]).toUpperCase();
+}
+
+// Flechita para minimizar (para la izquierda) o volver a mostrar (para la derecha) la columna
+function BotonColumna({ minimizado, onToggle, t }) {
+    const [hovered, setHovered] = useState(false);
+    const texto = minimizado ? 'Mostrar la lista de proveedores' : 'Minimizar la lista de proveedores para ver más grande el pedido';
+    return (
+        <button type="button" onClick={onToggle} title={texto} aria-label={texto} aria-pressed={minimizado}
+            onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+            style={{
+                width: 28, height: 28, borderRadius: t.radius.sm, flexShrink: 0, padding: 0,
+                display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
+                color: hovered ? t.color.text : t.color.textMuted,
+                background: hovered ? t.color.surface : 'transparent',
+                border: `1px solid ${t.color.border}`, transition: 'background 120ms',
+            }}>
+            <span style={{ display: 'flex', transform: minimizado ? 'none' : 'rotate(180deg)' }}>
+                <Icon.ChevronRight size={16} />
+            </span>
+        </button>
+    );
+}
+
 function qtyInicial(it) {
     const n = Number(it.qty_decidida ?? it.qty_sugerida);
     return Number.isInteger(n) && n > 0 ? n : 1;
@@ -88,6 +124,14 @@ export default function ArmarPedido({
     const [generandoPdf, setGenerandoPdf] = useState(null);
     // Buscador en todos los proveedores (nota 188)
     const [busqueda, setBusqueda] = useState('');
+    // Columna de proveedores minimizada (nota #267), solo en compu
+    const [columnaMinGuardada, setColumnaMinGuardada] = useState(leerProveedoresMinimizado);
+    const columnaMin = !isMobile && columnaMinGuardada;
+    const toggleColumna = () => {
+        const nuevo = !columnaMinGuardada;
+        setColumnaMinGuardada(nuevo);
+        try { localStorage.setItem(PROVEEDORES_MIN_KEY, nuevo ? '1' : '0'); } catch { /* sin storage: queda en memoria */ }
+    };
     const buscando = busqueda.trim().length > 0;
     // Proveedor principal en Odoo para los que no tienen (nota 254)
     const [proveedoresOdoo, setProveedoresOdoo] = useState([]);
@@ -454,7 +498,7 @@ export default function ArmarPedido({
         {filtroMotivo}
         <div style={{
             display: 'grid',
-            gridTemplateColumns: isMobile ? '1fr' : '240px 1fr',
+            gridTemplateColumns: isMobile ? '1fr' : columnaMin ? '52px 1fr' : '240px 1fr',
             border: borde,
             borderRadius: t.radius.lg,
             overflow: 'hidden',
@@ -479,16 +523,48 @@ export default function ArmarPedido({
                         {botonTodas}
                         {buscador}
                     </div>
+                ) : columnaMin ? (
+                    <div style={{ padding: '10px 0', borderBottom: borde, display: 'flex', justifyContent: 'center' }}>
+                        <BotonColumna minimizado onToggle={toggleColumna} t={t} />
+                    </div>
                 ) : (
                     <div style={{ padding: '12px 14px', borderBottom: borde }}>
-                        <div style={{ fontSize: t.font.size.sm, fontWeight: t.font.weight.semibold, color: t.color.text, fontFamily: t.font.family }}>A quién se le pide</div>
-                        <div style={{ fontSize: t.font.size.xs, color: t.color.textMuted, fontFamily: t.font.family, marginBottom: 8 }}>Más barato, el principal o el que elijas</div>
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                                <div style={{ fontSize: t.font.size.sm, fontWeight: t.font.weight.semibold, color: t.color.text, fontFamily: t.font.family }}>A quién se le pide</div>
+                                <div style={{ fontSize: t.font.size.xs, color: t.color.textMuted, fontFamily: t.font.family, marginBottom: 8 }}>Más barato, el principal o el que elijas</div>
+                            </div>
+                            <BotonColumna minimizado={false} onToggle={toggleColumna} t={t} />
+                        </div>
                         {botonTodas}
                         {buscador}
                     </div>
                 )}
                 {gruposVisibles.map(g => {
                     const activo = g.nombre === proveedor;
+                    if (columnaMin) {
+                        // Franja fina: iniciales del proveedor; el nombre y la cantidad quedan en el cartelito
+                        const n = coincidencias ? coincidencias.get(g.nombre) : g.n;
+                        return (
+                            <button
+                                key={g.nombre}
+                                type="button"
+                                onClick={() => { setProveedor(g.nombre); setSolapa('todos'); }}
+                                title={`${g.nombre} · ${n} producto${n === 1 ? '' : 's'}${g.sin > 0 ? ` · ${g.sin} sin asignar` : ''}`}
+                                aria-label={g.nombre}
+                                aria-pressed={activo}
+                                style={{
+                                    display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
+                                    padding: '8px 0', border: 'none', borderBottom: borde,
+                                    background: activo ? t.color.surface : 'transparent',
+                                    cursor: 'pointer', flexShrink: 0, fontFamily: t.font.family,
+                                }}
+                            >
+                                <span style={{ fontSize: t.font.size.xs, fontWeight: activo ? t.font.weight.semibold : t.font.weight.medium, color: activo ? t.color.primary : t.color.text }}>{iniciales(g.nombre)}</span>
+                                <span style={{ fontSize: t.font.size.xs, color: t.color.textMuted, ...t.numericStyle }}>{n}</span>
+                            </button>
+                        );
+                    }
                     const acc = accesoDe(g.nombre, accesos);
                     const nClientes = esperas.size
                         ? items.filter(it => esperas.has(it.odoo_id) && vaA(it, g.nombre, asignaciones[it.id])).length
