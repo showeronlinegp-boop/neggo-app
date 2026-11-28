@@ -101,6 +101,14 @@ function haceCuanto(iso) {
     return d === 1 ? 'hace 1 día' : `hace ${d} días`;
 }
 
+// Nota 274: líneas de un pedido de Preventas que ya entraron en un ingreso asignado a la cotización
+function textoPrecompra(it) {
+    const r = it.precompra_resumen;
+    if (!r || (r.completas + r.parciales) <= 0) return null;
+    const total = Number(it.n_items) || r.n_lineas;
+    return `${r.completas}/${total} ingresados${r.parciales > 0 ? ` · ${r.parciales} a medias` : ''}`;
+}
+
 function avanceDe(it) {
     const pedida = Number(it.qty_pedida) || 0;
     const hecha = it.estado === 'controlando' || it.estado === 'saldado'
@@ -474,6 +482,11 @@ export default function PedidoEnvios() {
                             </div>
                             <span style={{ fontSize: 12, color: t.color.textMuted, ...t.numericStyle }}>{av.hecha}/{av.pedida} u. · {fmtHora(it.date_order)}</span>
                         </div>
+                        {textoPrecompra(it) && (
+                            <span style={{ fontSize: 12, color: t.color.success, fontWeight: t.font.weight.medium, ...t.numericStyle }}>
+                                Precompra: {textoPrecompra(it)}
+                            </span>
+                        )}
                     </button>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                         <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 44, height: 44, flexShrink: 0 }}>
@@ -512,6 +525,10 @@ export default function PedidoEnvios() {
                     </span>
                     <span style={{ fontSize: 11, color: t.color.textFaint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', ...t.numericStyle }}>
                         {it.n_items} ítems · {av.pedida} u.{it.odoo_picking_name ? ` · ${it.odoo_picking_name}${it.odoo_picking_state === 'done' ? ' ✓' : ''}` : ''}
+                        {textoPrecompra(it) && (
+                            <span title="Líneas que ya entraron en un ingreso asignado a esta cotización (pestaña Preventa de Ingreso)"
+                                style={{ color: t.color.success, fontWeight: t.font.weight.medium }}> · {textoPrecompra(it)}</span>
+                        )}
                     </span>
                 </div>
                 <div><Badge tone={est.tone} dot>{est.label}</Badge></div>

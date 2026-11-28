@@ -2375,7 +2375,7 @@ function PreventaLinkModal({ item, quotations, loading, incluyeOrdenes, onSave, 
 // =============================================
 // Tarjeta de ítem en el tab Preventa
 // =============================================
-function PreventaItemCard({ pi, confirmed, imagenId, insuficiente, discount = 0, onConfirm }) {
+function PreventaItemCard({ pi, confirmed, imagenId, insuficiente, discount = 0, asignaciones = [], onConfirm }) {
     const [saving, setSaving] = useState(false);
     const saveTimer = useRef(null);
     const userModified = useRef(false);
@@ -2387,20 +2387,37 @@ function PreventaItemCard({ pi, confirmed, imagenId, insuficiente, discount = 0,
             const gKey = c.product_id
                 ? `${c.client || ''}|||${c.state}|||${c.product_id}`
                 : `${c.client || ''}|||${c.state}|||__line_${c.line_id}`;
+            const linea = { quotation_id: c.quotation_id, quotation_name: c.quotation_name, client: c.client, product_id: c.product_id, quantity: c.quantity };
             if (groups.has(gKey)) {
                 const g = groups.get(gKey);
                 g.quantity += c.quantity;
                 g.subtotal = (g.subtotal || 0) + (c.subtotal || 0);
                 if (!g._quotation_names.includes(c.quotation_name)) g._quotation_names.push(c.quotation_name);
+                g._lineas.push(linea);
             } else {
-                groups.set(gKey, { ...c, _rowKey: `${c.quotation_id}-${c.line_id}`, _quotation_names: [c.quotation_name] });
+                groups.set(gKey, { ...c, _rowKey: `${c.quotation_id}-${c.line_id}`, _quotation_names: [c.quotation_name], _lineas: [linea] });
             }
         }
         return [...groups.values()];
     })();
 
+    // Nota 274: lo tildado por cotización queda guardado (preventa_asignaciones) para cruzarlo en Armado
+    const guardadas = Array.isArray(asignaciones) ? asignaciones : [];
+    const esDeLinea = (a, l) => Number(a.quotation_id) === Number(l.quotation_id)
+        && (!a.preventas_product_id || !l.product_id || Number(a.preventas_product_id) === Number(l.product_id));
+
     // Estado por cliente: checked (confirmado) + qty (cuánto — default = cotizado completo)
     const initState = (confirmedTotal) => {
+        if (guardadas.length > 0) {
+            const s = {};
+            for (const c of cotizacionesMerged) {
+                const qty = guardadas
+                    .filter(a => c._lineas.some(l => esDeLinea(a, l)))
+                    .reduce((sum, a) => sum + (parseInt(a.qty, 10) || 0), 0);
+                s[c._rowKey] = qty > 0 ? { checked: true, qty: Math.min(qty, c.quantity) } : { checked: false, qty: c.quantity };
+            }
+            return s;
+        }
         let remaining = confirmedTotal || 0;
         const s = {};
         for (const c of cotizacionesMerged) {
@@ -2431,6 +2448,26 @@ function PreventaItemCard({ pi, confirmed, imagenId, insuficiente, discount = 0,
         pi.ingreso_cantidad
     );
 
+    // Una fila puede juntar varias cotizaciones del mismo cliente: se llenan en orden.
+    // Lo guardado de cotizaciones que ya no aparecen (confirmadas, cerradas) se conserva.
+    const asignacionesDe = (s) => {
+        const out = [];
+        for (const c of cotizacionesMerged) {
+            const row = s[c._rowKey];
+            if (!row?.checked) continue;
+            let queda = row.qty;
+            for (const l of c._lineas) {
+                if (queda <= 0) break;
+                const toma = Math.min(queda, l.quantity);
+                out.push({ quotation_id: l.quotation_id, quotation_name: l.quotation_name, client: l.client, preventas_product_id: l.product_id || null, qty: toma });
+                queda -= toma;
+            }
+        }
+        const visibles = cotizacionesMerged.flatMap(c => c._lineas);
+        const fuera = guardadas.filter(a => !visibles.some(l => esDeLinea(a, l)));
+        return [...out, ...fuera];
+    };
+
     const totalConfirmado = calcTotal(rows);
     const disponibles     = pi.ingreso_cantidad - totalConfirmado;
 
@@ -2439,7 +2476,7 @@ function PreventaItemCard({ pi, confirmed, imagenId, insuficiente, discount = 0,
         clearTimeout(saveTimer.current);
         saveTimer.current = setTimeout(async () => {
             setSaving(true);
-            await onConfirm(calcTotal(newRows));
+            await onConfirm(calcTotal(newRows), asignacionesDe(newRows));
             setSaving(false);
         }, 400);
     };
@@ -3876,7 +3913,8 @@ export default function IngresoPreview() {
                                                 imagenId={imagenId}
                                                 insuficiente={insuficiente}
                                                 discount={discount}
-                                                onConfirm={(qty) => handleItemUpdate(pi.ingreso_item_id, { preventa_qty_confirmed: qty })}
+                                                asignaciones={ingresoItem?.preventa_asignaciones}
+                                                onConfirm={(qty, asignaciones) => handleItemUpdate(pi.ingreso_item_id, { preventa_qty_confirmed: qty, preventa_asignaciones: asignaciones })}
                                             />
                                         );
                                     })}

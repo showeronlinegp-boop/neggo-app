@@ -11,6 +11,7 @@ const router = express.Router();
 const multer = require('multer');
 const pool = require('../config/database');
 const ingresoService = require('../services/ingresoService');
+const { normalizarAsignaciones } = require('../services/precompraArmadoService');
 const tablaMaestraService = require('../services/tablaMaestraService');
 const ingresoVinculos = require('../services/ingresoVinculosService');
 const odooService = require('../services/odooService');
@@ -413,7 +414,7 @@ router.patch('/:ingresoId/items/:itemId', authenticate, async (req, res) => {
         markup_override, discount_override,
         apply_cost, apply_price,
         checked, received_qty, pack_size,
-        supplier_product_id, preventa_qty_confirmed
+        supplier_product_id, preventa_qty_confirmed, preventa_asignaciones
     } = req.body;
 
     try {
@@ -610,6 +611,17 @@ router.patch('/:ingresoId/items/:itemId', authenticate, async (req, res) => {
         if (preventa_qty_confirmed !== undefined) {
             siblings = await ingresoService.distributePreventaQty(
                 pool, ingresoId, itemId, preventa_qty_confirmed
+            );
+        }
+
+        // Nota 274: qué cotizaciones (clientes) se tildaron en la tarjeta de Preventa.
+        // No cambia la OC de Preventas: solo sirve para saber en Armado qué ya entró para cada pedido.
+        if (preventa_asignaciones !== undefined) {
+            const tope = preventa_qty_confirmed !== undefined ? preventa_qty_confirmed : null;
+            const limpias = normalizarAsignaciones(preventa_asignaciones, tope);
+            await pool.query(
+                `UPDATE ingreso_items SET preventa_asignaciones = $1::jsonb WHERE id = $2`,
+                [JSON.stringify(limpias), itemId]
             );
         }
 
