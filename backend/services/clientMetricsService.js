@@ -10,6 +10,15 @@ const health = require('./clientHealth');
 const { ensureSchema } = require('./crmSchema');
 const followups = require('./crmFollowupService');
 const duplicates = require('./clientDuplicates');
+const { phoneKey } = require('./crmContacts');
+const { localidadPorCaracteristica } = require('./agenteLeads');
+
+/** Ciudad del cliente: la de Odoo; si está vacía, la que sale de la característica del teléfono. */
+function ciudadCliente(partner) {
+    const deOdoo = partner.city ? String(partner.city).trim() : '';
+    if (deOdoo) return deOdoo;
+    return localidadPorCaracteristica(phoneKey(partner.phone));
+}
 
 const COMPANY = 'neggo';
 const PAGE = 2000;
@@ -309,7 +318,7 @@ function buildRows({ orders, lines, quotations, partners, categories = new Map()
             odoo_partner_id: pid,
             partner_name: name,
             phone: partner.phone || null,
-            city: partner.city ? String(partner.city).trim() : null,
+            city: ciudadCliente(partner),
             tags: partner.tags || [],
             is_generic: GENERIC_NAMES.includes(normName(name)),
             ...metrics,
