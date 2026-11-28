@@ -751,9 +751,11 @@ const esMismoProveedor = (a, b) => {
     return !!na && !!nb && (na.includes(nb) || nb.includes(na));
 };
 
-function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactivating, onReponer, reponiendo, onLinked, onCreated, creating, lastScannedId, preventaMatchMap = {}, onUpdateOdooProduct, onUploadSupplierPhoto, onUploadPhoto, onAssignSupplier, onAssignWebCateg, onPublishWhatsApp, costoEnvio = 0, totalFacturaMonto = 0, onPreventaBadgeClick, odooCategories = [], odooWebCategories = [], onVinculoCambio, onUsarFotoVinculo, onPreventaLink }) {
+function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactivating, onArchivar, archivando, onReponer, reponiendo, onLinked, onCreated, creating, lastScannedId, preventaMatchMap = {}, onUpdateOdooProduct, onUploadSupplierPhoto, onUploadPhoto, onAssignSupplier, onAssignWebCateg, onPublishWhatsApp, costoEnvio = 0, totalFacturaMonto = 0, onPreventaBadgeClick, odooCategories = [], odooWebCategories = [], onVinculoCambio, onUsarFotoVinculo, onPreventaLink }) {
     const isMobile = useIsMobile();
     const [linkingOpen, setLinkingOpen] = useState(false);
+    // Archivar pide un segundo toque: escribe en Odoo y saca el producto del PdV
+    const [confirmArchivar, setConfirmArchivar] = useState(false);
     const [precioVentaInput, setPrecioVentaInput] = useState('');
     const [editandoPrecio, setEditandoPrecio] = useState(false);
     const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -914,6 +916,10 @@ function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactiv
     const isInactive = isMatched && item.odoo_active === false;
     const isHighlighted = item.id === lastScannedId;
     const isComplete = isMatched && (item.received_qty || 0) >= item.cantidad;
+    // Archivar solo productos de Neggo activos (Preventas se archiva desde Sync Preventas)
+    const puedeArchivar = Boolean(onArchivar) && isMatched && !isInactive && item.odoo_product_id
+        && (item.odoo_company || 'neggo') === 'neggo';
+    const archivarAhora = () => { setConfirmArchivar(false); onArchivar(item); };
 
     let borderColor = isHighlighted ? C.blue : isNew ? '#EF9A9A' : isInactive ? '#FFB74D' : isComplete ? C.success : C.border;
     let bgColor     = isHighlighted ? '#EBF5FF' : isComplete ? '#F1F8E9' : C.white;
@@ -1187,6 +1193,16 @@ function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactiv
                                 {reactivating === item.id ? '⏳' : 'Reactivar'}
                             </button>
                         )}
+                        {puedeArchivar && (confirmArchivar ? (
+                            <>
+                                <button type="button" onClick={archivarAhora} style={tapStyle('danger')}>Sí, archivar</button>
+                                <button type="button" onClick={() => setConfirmArchivar(false)} style={tapStyle('muted')}>No</button>
+                            </>
+                        ) : (
+                            <button type="button" onClick={() => setConfirmArchivar(true)} disabled={archivando === item.id} style={tapStyle('muted')}>
+                                {archivando === item.id ? '⏳' : 'Archivar'}
+                            </button>
+                        ))}
                         <button type="button" onClick={() => setLinkingOpen(true)} style={tapStyle('blue')}>Cambiar</button>
                         <button type="button" onClick={() => onLinked(item.id, null)} style={tapStyle('muted')}>Soltar</button>
                         <button type="button" onClick={() => onReject(item.id)} style={tapStyle('danger', { flex: 'none' })}>✕</button>
@@ -1854,6 +1870,25 @@ function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactiv
                                         {reponiendo === item.id ? '⏳' : '📦 Reponer'}
                                     </button>
                                 )}
+                                {puedeArchivar && (confirmArchivar ? (
+                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: C.text }}>
+                                        ¿Archivar en Odoo?
+                                        <button onClick={archivarAhora}
+                                            style={{ padding: '4px 10px', fontSize: '11px', fontWeight: 'bold', borderRadius: '4px', border: `1px solid ${C.error}`, backgroundColor: C.error, color: C.white, cursor: 'pointer' }}>
+                                            Sí, archivar
+                                        </button>
+                                        <button onClick={() => setConfirmArchivar(false)}
+                                            style={{ padding: '4px 10px', fontSize: '11px', fontWeight: 'bold', borderRadius: '4px', border: `1px solid ${C.gray}`, backgroundColor: 'transparent', color: C.gray, cursor: 'pointer' }}>
+                                            No
+                                        </button>
+                                    </span>
+                                ) : (
+                                    <button onClick={() => setConfirmArchivar(true)} disabled={archivando === item.id}
+                                        title="Archivar el producto en Odoo Neggo (lo saca del PdV y lo suma a Reposición como agotado)"
+                                        style={{ padding: '4px 10px', fontSize: '11px', fontWeight: 'bold', borderRadius: '4px', border: `1px solid ${C.warning}`, backgroundColor: 'transparent', color: C.warning, cursor: archivando === item.id ? 'not-allowed' : 'pointer', opacity: archivando === item.id ? 0.6 : 1 }}>
+                                        {archivando === item.id ? '⏳ Archivando...' : '🗄 Archivar'}
+                                    </button>
+                                ))}
                                 <button onClick={() => setLinkingOpen(true)}
                                     style={{ padding: '4px 10px', fontSize: '11px', fontWeight: 'bold', borderRadius: '4px', border: `1px solid ${C.blue}`, backgroundColor: 'transparent', color: C.blue, cursor: 'pointer' }}>
                                     🔗 Cambiar
@@ -2851,6 +2886,7 @@ export default function IngresoPreview() {
     const { user } = useAuth();
     const [reactivating, setReactivating] = useState(null);
     const [reponiendo, setReponiendo] = useState(null);
+    const [archivando, setArchivando] = useState(null);
     const [creating, setCreating]         = useState(null);
     const [createModal, setCreateModal]   = useState(null);
 
@@ -3057,6 +3093,20 @@ export default function IngresoPreview() {
         } catch (err) { setError(err.message); }
         finally { setReactivating(null); }
     }, [ingresoId]);
+
+    // Archiva en Odoo Neggo (PdV off + archivado + cola de Reposición) y pasa el ítem a Inactivos
+    const handleArchivar = useCallback(async (item) => {
+        if (!item?.odoo_product_id) return;
+        setArchivando(item.id);
+        try {
+            const res = await api.patch(`/products/odoo/${item.odoo_product_id}/archive`, { company: 'neggo', archived: true });
+            if (res.success) {
+                setSuccess(`«${item.odoo_product_name || item.descripcion}» quedó archivado en Odoo y entró a Reposición como agotado. Lo ves en Inactivos.`);
+                setItems(prev => prev.map(i => i.odoo_product_id === item.odoo_product_id && (i.odoo_company || 'neggo') === 'neggo' ? { ...i, odoo_active: false } : i));
+            } else setError(res.error || 'No se pudo archivar en Odoo');
+        } catch (err) { setError(err.message); }
+        finally { setArchivando(null); }
+    }, []);
 
     const handleReponer = useCallback(async (item) => {
         if (!item?.odoo_product_id) return;
@@ -3420,7 +3470,8 @@ export default function IngresoPreview() {
         ingreso, onItemUpdate: handleItemUpdate,
         onVinculoCambio: () => loadPreview({ silent: true }),
         onReject: handleReject, onReactivate: handleReactivate,
-        reactivating, onReponer: handleReponer, reponiendo,
+        reactivating, onArchivar: handleArchivar, archivando,
+        onReponer: handleReponer, reponiendo,
         onLinked: handleLinked, onCreated: handleCreateOdoo,
         creating, lastScannedId,
         preventaMatchMap,
