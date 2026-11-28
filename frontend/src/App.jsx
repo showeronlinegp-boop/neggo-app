@@ -38,6 +38,8 @@ const Reposicion        = lazy(() => import('./pages/reposicion/Reposicion'));
 const Recorrida         = lazy(() => import('./pages/reposicion/Recorrida'));
 const PedidoEnvios      = lazy(() => import('./pages/pedidos/PedidoEnvios'));
 const PedidoEnvioDetalle = lazy(() => import('./pages/pedidos/PedidoEnvioDetalle'));
+const RmaBandeja = lazy(() => import('./pages/rma/RmaBandeja'));
+const RmaDetalle = lazy(() => import('./pages/rma/RmaDetalle'));
 const Clientes          = lazy(() => import('./pages/clientes/Clientes'));
 const MiDia             = lazy(() => import('./pages/clientes/MiDia'));
 
@@ -99,6 +101,8 @@ export default function App() {
                         <Route path="/reposicion/recorrida"    element={<Recorrida />} />
                         <Route path="/pedidos/armado"          element={<PedidoEnvios />} />
                         <Route path="/pedidos/armado/:id"      element={<PedidoEnvioDetalle />} />
+                        <Route path="/rma"                     element={<RmaBandeja />} />
+                        <Route path="/rma/:id"                 element={<RmaDetalle />} />
                         <Route path="/admin"                    element={<AdminPanel />} />
                         <Route path="/admin/odoo-products"     element={<OdooProducts />} />
                         <Route path="/admin/whatsapp"          element={<WhatsAppPublish />} />
