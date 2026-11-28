@@ -168,7 +168,7 @@ function armarLead(row, info) {
         direccion: row.direccion || null,
         rubro: row.rubro || null,
         origen,
-        zona: zona ? { prioridad: zona.prioridad, localidad: zona.localidad, caracteristica: zona.caracteristica } : null,
+        zona: zona ? { prioridad: zona.prioridad, localidad: zona.localidad, caracteristica: zona.caracteristica, foco: leads.enFoco(zona) } : null,
         excluido,
         // Lo sumó el equipo desde el tablero de WhatsApp: ya le escribieron desde el negocio y no contestó
         sumado_por_equipo: iso(row.sumado_bot_at),
