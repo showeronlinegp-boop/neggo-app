@@ -57,6 +57,7 @@ const NAV_GROUPS = [
             { icon: Icon.PackageDown,   label: 'Ingreso de mercadería', path: '/ingreso',                  roles: ['admin', 'operador'] },
             { icon: Icon.Refresh,       label: 'Reposición',            path: '/reposicion',               roles: ['admin', 'operador'] },
             { icon: Icon.ScanBarcode,   label: 'Armado y control',      path: '/pedidos/armado',           roles: ['admin', 'operador'] },
+            { icon: Icon.Wrench,        label: 'Garantías (RMA)',      path: '/rma',                     roles: ['admin', 'operador', 'vendedor'] },
         ],
     },
     {

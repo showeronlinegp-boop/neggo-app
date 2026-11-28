@@ -7,6 +7,8 @@
 // - media: una sola cotización, o entre el 60 y el 75 %
 // - si nadie llega al 60 % (un revendedor que pasa pedidos de varios, un proveedor) no se asigna
 // - si el mismo cliente gana en varios chats, solo el más fuerte se queda con su confianza; los demás bajan a baja
+// - si el número de WhatsApp del chat es de un cliente de Odoo, gana ese cliente: las cotizaciones
+//   nombradas pueden ser de otro (alguien reenvió la de un cliente desde su teléfono, nota 268)
 
 const REF_RE = /\bS\d{5}\b/gi;
 const NOMBRES_GENERICOS = ['public user', 'usuario publico', 'consumidor final', 'rma'];
@@ -89,6 +91,56 @@ function decidirPorCotizaciones(refsPorChat, ordenes, excluidos = []) {
     return decididos;
 }
 
+/**
+ * Número real de un chat: el del jid (…@s.whatsapp.net) o el que WhatsApp relacionó con el lid
+ * (evidencia.numero_whatsapp). El `numero` guardado no sirve: puede ser el teléfono del cliente asignado.
+ * @returns {string|null} "+549…"
+ */
+function numeroDelChat(chat, evidencia) {
+    if (String(chat || '').endsWith('@s.whatsapp.net')) {
+        const d = String(chat).split(/[@:]/)[0].replace(/\D/g, '');
+        if (d.length >= 8) return `+${d}`;
+    }
+    const n = evidencia && evidencia.numero_whatsapp;
+    return typeof n === 'string' && /^\+\d{8,15}$/.test(n) ? n : null;
+}
+
+/**
+ * El teléfono gana a las cotizaciones: si el número del chat es de un cliente de Odoo distinto del
+ * que salió por cotizaciones, el chat pasa a ese cliente (alta, fuente whatsapp). No cambia:
+ * - con confianza alta (2+ cotizaciones del mismo cliente: suele ser la misma persona cargada dos veces)
+ * - si el cliente de las cotizaciones también tiene ese teléfono, o no tiene ninguno (contactos
+ *   duplicados en Odoo: "labbate claudio" sin teléfono y "Claudio Abate" con el del chat)
+ * @param {object[]} decididos salida de decidirPorCotizaciones
+ * @param {Map<string, { partnerId: number, partnerNombre: string, numero: string, ids?: number[] }>} porTelefono
+ *        chat → cliente por su número (ids: todos los contactos con ese teléfono)
+ * @param {Map<string, string>} numeros chat → número real (aunque no sea de ningún cliente)
+ * @param {Set<number>} conTelefono contactos de Odoo que tienen teléfono cargado
+ * @returns {object[]} decisiones con `fuente` ('cotizacion' o 'whatsapp') y `numero` (el real, o null)
+ */
+function aplicarTelefonos(decididos, porTelefono, numeros = new Map(), conTelefono = new Set()) {
+    return decididos.map((d) => {
+        const tel = porTelefono.get(d.chat);
+        const mismo = tel && (tel.partnerId === d.partnerId || (tel.ids || []).includes(d.partnerId));
+        const choca = tel && !mismo && conTelefono.has(d.partnerId);
+        if (!choca || d.confianza === 'alta') return { ...d, fuente: 'cotizacion', numero: numeros.get(d.chat) || null };
+        return {
+            chat: d.chat,
+            partnerId: tel.partnerId,
+            partnerNombre: tel.partnerNombre,
+            confianza: 'alta',
+            fuente: 'whatsapp',
+            numero: tel.numero,
+            evidencia: {
+                ...d.evidencia,
+                cliente_por: 'telefono',
+                mismo_cliente_en_otro_chat: null,
+                cotizaciones_de_otro: { id: d.partnerId, nombre: d.partnerNombre, cotizaciones: d.evidencia.cotizaciones },
+            },
+        };
+    });
+}
+
 /** "lid numero" por renglón (el archivo que deja depurar.ps1) → [{ lid, numero }]. */
 function parsearMapeoLid(texto) {
     const out = [];
@@ -104,5 +156,7 @@ module.exports = {
     extraerReferencias,
     esGenerico,
     decidirPorCotizaciones,
+    numeroDelChat,
+    aplicarTelefonos,
     parsearMapeoLid,
 };

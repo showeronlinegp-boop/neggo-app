@@ -557,7 +557,9 @@ function CardProductoCola({ it, tab, trabajando, onCambiar, etiquetaIngreso, onV
                         {encargado && ORIGEN[it.origen] && (
                             <Badge tone={ORIGEN[it.origen].tone}>{ORIGEN[it.origen].label}</Badge>
                         )}
-                        <BotonVincular t={t} onClick={() => onVincular(it)} />
+                        {it.es_nuevo
+                            ? <Badge tone="accent">Nuevo</Badge>
+                            : <BotonVincular t={t} onClick={() => onVincular(it)} />}
                     </div>
                     {etiquetaIngreso(it)}
                     {it.nota && <div style={{ fontSize: t.font.size.xs, color: t.color.textMuted, marginTop: 4 }}>{it.nota}</div>}
@@ -1084,7 +1086,9 @@ export default function Reposicion() {
                                                             </div>
                                                             <OfertasProducto ofertas={it.ofertas} t={t} />
                                                             <div style={{ marginTop: 6 }}>
-                                                                <BotonVincular t={t} onClick={() => setAVincular(it)} />
+                                                                {it.es_nuevo
+                                                                    ? <Badge tone="accent">Nuevo</Badge>
+                                                                    : <BotonVincular t={t} onClick={() => setAVincular(it)} />}
                                                             </div>
                                                         </div>
                                                     </div>

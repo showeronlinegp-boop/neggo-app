@@ -51,12 +51,20 @@ const SUBTITULO = {
     pedidos: 'Cotización enviada u orden de venta nueva entra acá sola. Se confirma en Odoo, se arma con el envío 1 y se controla con el envío 2. Si se factura o va al POS, desaparece.',
     esperando_pago: 'Pedidos controlados a los que ya les mandaste la cotización y esperan el pago.',
     pendientes: 'Lo que no salió en un pedido queda en un pedido de pendientes aparte en Odoo. Cuando lo mandes como cotización, entra a armar.',
+    facturados: 'Pedidos que ya se facturaron o se cobraron en el POS. Quedan acá para consultar cómo se armaron y controlaron; no se arman más.',
 };
 const VACIO = {
     pedidos: ['No hay pedidos con estos filtros', 'Probá con otro estado o fecha, o tocá «Traer de Odoo» para bajar las cotizaciones enviadas y órdenes de venta nuevas. Las que ya tienen factura o fueron al POS no aparecen.'],
     esperando_pago: ['No hay pedidos esperando pago', 'Cuando un pedido controlado tenga la cotización enviada, aparece acá.'],
     pendientes: ['No hay pendientes', 'Cuando cierres un control con productos que no salieron, el pedido de pendientes aparece acá.'],
+    facturados: ['No hay pedidos facturados con estos filtros', 'Probá con otra fecha o buscá por número o cliente.'],
 };
+
+// Cómo se cerró en Odoo un pedido de la solapa Facturados
+function cierreDe(it) {
+    if (Number(it.odoo_pos_count) > 0) return { label: 'POS', tone: 'accent' };
+    return { label: 'Facturado', tone: 'success' };
+}
 
 // Lo que se recuerda al entrar a un pedido y volver (vive mientras no recargues la página):
 // filtros, solapa, la lista ya cargada y hasta dónde habías bajado
@@ -99,6 +107,14 @@ function haceCuanto(iso) {
     if (h < 24) return `hace ${h} h`;
     const d = Math.round(h / 24);
     return d === 1 ? 'hace 1 día' : `hace ${d} días`;
+}
+
+// Nota 274: líneas de un pedido de Preventas que ya entraron en un ingreso asignado a la cotización
+function textoPrecompra(it) {
+    const r = it.precompra_resumen;
+    if (!r || (r.completas + r.parciales) <= 0) return null;
+    const total = Number(it.n_items) || r.n_lineas;
+    return `${r.completas}/${total} ingresados${r.parciales > 0 ? ` · ${r.parciales} a medias` : ''}`;
 }
 
 function avanceDe(it) {
@@ -427,6 +443,7 @@ export default function PedidoEnvios() {
     const COLS_PEDIDOS = '40px 130px minmax(0, 1fr) 140px 160px 110px 244px 32px';
     const COLS_PAGO = '130px minmax(0, 1fr) 200px 120px 110px 250px';
     const COLS_PEND = '130px minmax(0, 1fr) 170px 130px 120px 32px';
+    const COLS_FACT = '130px minmax(0, 1fr) 110px 190px 190px 110px 32px';
     const header = (cols, labels) => (
         <div style={{
             display: 'grid', gridTemplateColumns: cols, alignItems: 'center', padding: `0 ${pad}px 0 12px`,
@@ -474,6 +491,11 @@ export default function PedidoEnvios() {
                             </div>
                             <span style={{ fontSize: 12, color: t.color.textMuted, ...t.numericStyle }}>{av.hecha}/{av.pedida} u. · {fmtHora(it.date_order)}</span>
                         </div>
+                        {textoPrecompra(it) && (
+                            <span style={{ fontSize: 12, color: t.color.success, fontWeight: t.font.weight.medium, ...t.numericStyle }}>
+                                Precompra: {textoPrecompra(it)}
+                            </span>
+                        )}
                     </button>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                         <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 44, height: 44, flexShrink: 0 }}>
@@ -512,6 +534,10 @@ export default function PedidoEnvios() {
                     </span>
                     <span style={{ fontSize: 11, color: t.color.textFaint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', ...t.numericStyle }}>
                         {it.n_items} ítems · {av.pedida} u.{it.odoo_picking_name ? ` · ${it.odoo_picking_name}${it.odoo_picking_state === 'done' ? ' ✓' : ''}` : ''}
+                        {textoPrecompra(it) && (
+                            <span title="Líneas que ya entraron en un ingreso asignado a esta cotización (pestaña Preventa de Ingreso)"
+                                style={{ color: t.color.success, fontWeight: t.font.weight.medium }}> · {textoPrecompra(it)}</span>
+                        )}
                     </span>
                 </div>
                 <div><Badge tone={est.tone} dot>{est.label}</Badge></div>
@@ -527,6 +553,80 @@ export default function PedidoEnvios() {
                     {fmtAR(it.amount_total)}
                 </span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{botonCotizacion(it)}{botonEliminar(it)}</div>
+                <span style={{ display: 'flex', justifyContent: 'center', color: t.color.textFaint }}><Icon.ChevronRight size={18} /></span>
+            </div>
+        );
+    };
+
+    // Nota 277: historial de armado de lo que ya se facturó o fue al POS. Sólo para mirar.
+    const filaFacturado = (it) => {
+        const est = ESTADO[it.estado] || ESTADO.pendiente;
+        const av = avanceDe(it);
+        const cierre = cierreDe(it);
+        const sinArmar = it.estado === 'pendiente';
+        const abrir = () => navigate(`/pedidos/armado/${it.id}`);
+        const armado = (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                <Badge tone={sinArmar ? 'muted' : est.tone} dot>{sinArmar ? 'Sin armar' : est.label}</Badge>
+                {!sinArmar && (
+                    <span style={{ fontSize: 12, color: t.color.textMuted, ...t.numericStyle }}>{av.hecha}/{av.pedida} u.</span>
+                )}
+            </div>
+        );
+        const quien = (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                <span style={{ fontSize: 12, color: t.color.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    Armó: {it.assembled_by_name || '—'}
+                </span>
+                <span style={{ fontSize: 12, color: t.color.textFaint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    Controló: {it.checked_by_name || '—'}
+                </span>
+            </div>
+        );
+        if (isMobile) {
+            return (
+                <button key={it.id} type="button" onClick={abrir} style={{
+                    display: 'flex', flexDirection: 'column', gap: 8, width: '100%', padding: 14, border: 'none',
+                    borderTop: `1px solid ${t.color.border}`, background: t.color.surface, textAlign: 'left',
+                    cursor: 'pointer', fontFamily: t.font.family,
+                }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, width: '100%' }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span style={{ fontFamily: t.font.mono, fontWeight: t.font.weight.semibold, color: t.color.text }}>{it.odoo_order_name}</span>
+                            {mostrarEmpresa && etiquetaEmpresa(it)}
+                        </span>
+                        <Badge tone={cierre.tone}>{cierre.label}</Badge>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, width: '100%' }}>
+                        <span style={{ fontSize: 15, color: t.color.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.partner_name || 'Sin cliente'}</span>
+                        <span style={{ fontSize: 15, fontWeight: t.font.weight.semibold, color: t.color.text, ...t.numericStyle }}>{fmtAR(it.amount_total)}</span>
+                    </div>
+                    {armado}
+                    {!sinArmar && quien}
+                </button>
+            );
+        }
+        return (
+            <div key={it.id} onClick={abrir} style={{
+                display: 'grid', gridTemplateColumns: COLS_FACT, alignItems: 'center',
+                padding: `8px ${pad}px 8px 12px`, minHeight: 60, borderTop: `1px solid ${t.color.border}`,
+                cursor: 'pointer', fontFamily: t.font.family,
+            }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <span style={{ fontFamily: t.font.mono, fontSize: 13, fontWeight: t.font.weight.semibold, color: t.color.text }}>{it.odoo_order_name}</span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: t.color.textFaint, ...t.numericStyle }}>
+                        {fmtFecha(it.date_order)}
+                        {mostrarEmpresa && etiquetaEmpresa(it)}
+                    </span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, paddingRight: 12 }}>
+                    <span style={{ fontSize: t.font.size.base, fontWeight: t.font.weight.medium, color: t.color.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.partner_name || 'Sin cliente'}</span>
+                    <span style={{ fontSize: 11, color: t.color.textFaint, ...t.numericStyle }}>{it.n_items} ítems · {av.pedida} u.</span>
+                </div>
+                <div><Badge tone={cierre.tone}>{cierre.label}</Badge></div>
+                {armado}
+                {sinArmar ? <span style={{ fontSize: 12, color: t.color.textFaint }}>—</span> : quien}
+                <span style={{ textAlign: 'right', paddingRight: 16, fontSize: t.font.size.base, fontWeight: t.font.weight.medium, color: t.color.text, ...t.numericStyle }}>{fmtAR(it.amount_total)}</span>
                 <span style={{ display: 'flex', justifyContent: 'center', color: t.color.textFaint }}><Icon.ChevronRight size={18} /></span>
             </div>
         );
@@ -715,9 +815,15 @@ export default function PedidoEnvios() {
                     { value: 'pedidos', label: 'Pedidos', count: data.solapas?.pedidos ?? null },
                     { value: 'esperando_pago', label: 'Esperando pago', count: data.solapas?.esperando_pago ?? null },
                     { value: 'pendientes', label: 'Pendientes', count: data.solapas?.pendientes ?? null },
+                    { value: 'facturados', label: 'Facturados', count: data.solapas?.facturados ?? null },
                 ]}
                 value={solapa}
-                onChange={(v) => { setSolapa(v); setAviso(null); }}
+                onChange={(v) => {
+                    setSolapa(v);
+                    setAviso(null);
+                    // En el historial interesa lo último que se facturó
+                    if (v === 'facturados' && orden === 'viejos') setOrden('nuevos');
+                }}
             />
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '12px 0' }}>
@@ -819,6 +925,8 @@ export default function PedidoEnvios() {
                                 ? header(COLS_PEDIDOS, ['', 'Pedido', 'Cliente', 'Estado', 'Avance', 'Total', 'Cotización', ''])
                                 : solapa === 'pendientes'
                                 ? header(COLS_PEND, ['Pedido', 'Cliente', 'Pendientes en', 'Unidades', 'En Odoo', ''])
+                                : solapa === 'facturados'
+                                ? header(COLS_FACT, ['Pedido', 'Cliente', 'Cerrado en', 'Armado', 'Quién', 'Total', ''])
                                 : header(COLS_PAGO, ['Pedido', 'Cliente', 'Cotización enviada', 'Esperando', 'Total', 'Acciones']))}
                             {solapa === 'pedidos'
                                 ? grupos.map((g, i) => (
@@ -837,6 +945,8 @@ export default function PedidoEnvios() {
                                 ))
                                 : solapa === 'pendientes'
                                 ? items.map(filaPendiente)
+                                : solapa === 'facturados'
+                                ? items.map(filaFacturado)
                                 : items.map(filaPago)}
                         </div>
                     </div>

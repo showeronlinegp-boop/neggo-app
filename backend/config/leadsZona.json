@@ -1,5 +1,6 @@
 {
-  "_nota": "Zona del bot de posibles clientes (Grok). Solo se les escribe a los celulares con estas características. prioridad_1 va primero; después prioridad_2. Para sumar una, agregala acá (característica sin 0 ni 15) y reiniciá el backend. 'afuera' es solo referencia: características que se miraron y no entran.",
+  "_nota": "Zona del bot de posibles clientes (Grok). Solo se les escribe a los celulares con estas características. prioridad_1 va primero; después prioridad_2. Para sumar una, agregala acá (característica sin 0 ni 15) y reiniciá el backend. 'afuera' es solo referencia: características que se miraron y no entran. 'foco': características que van antes que todas en la cola del día (seguimientos y presentaciones); vacío = sin foco.",
+  "foco": ["2474"],
   "prioridad_1": {
     "2477": "Pergamino",
     "2475": "Rojas",

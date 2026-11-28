@@ -107,7 +107,14 @@ export default function SupplierList() {
             showToast(`Proveedor "${saved.name}" creado`, 'success');
         } else {
             replaceSupplier(saved);
-            showToast(`Proveedor "${saved.name}" actualizado`, 'success');
+            // Nota 263: al cambiar el descuento se revisan los costos contra Odoo
+            const n = saved.alertas_descuento;
+            showToast(n == null
+                ? `Proveedor "${saved.name}" actualizado`
+                : `Proveedor "${saved.name}" actualizado · ${n === 0
+                    ? 'ningún costo cambia 5% o más contra Odoo'
+                    : `${n} ${n === 1 ? 'alerta' : 'alertas'} de costo en Alertas de precios`}`,
+                'success');
         }
         setDrawerOpen(false);
     }

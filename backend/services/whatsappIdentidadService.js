@@ -6,7 +6,8 @@ const fs = require('fs');
 const path = require('path');
 const pool = require('../config/database');
 const { callOdoo } = require('../config/odoo');
-const { phoneKey, phoneDisplay, cleanContactName } = require('./crmContacts');
+const { phoneKey, phoneDisplay, cleanContactName, buildPhoneIndex } = require('./crmContacts');
+const { readOdooPhones } = require('./crmLeadService');
 const reglas = require('./whatsappIdentidad');
 const { textoDe } = require('./agenteConversaciones');
 
@@ -104,28 +105,65 @@ async function identificarPorCotizaciones({ refsPorChat }, db = pool) {
     const porNombre = new Map(ordenes
         .filter((o) => Array.isArray(o.partner_id))
         .map((o) => [o.name, { partnerId: o.partner_id[0], partnerNombre: o.partner_id[1] }]));
-    const decididos = reglas.decidirPorCotizaciones(todas, porNombre, await partnersInternos());
+    const porCotizacion = reglas.decidirPorCotizaciones(todas, porNombre, await partnersInternos());
+    const decididos = reglas.aplicarTelefonos(porCotizacion, ...await clientesPorNumero(porCotizacion, existentes));
     const partners = await leerPartners(decididos.map((d) => d.partnerId));
 
     const porConfianza = {};
     let guardados = 0;
+    let porTelefono = 0;
     for (const d of decididos) {
         const p = partners.get(d.partnerId) || {};
         porConfianza[d.confianza] = (porConfianza[d.confianza] || 0) + 1;
+        if (d.fuente === 'whatsapp') porTelefono += 1;
+        // El número real del chat va primero: el del cliente puede ser otro teléfono (nota 268)
         const { rowCount } = await db.query(
             `INSERT INTO whatsapp_chat_identidad (chat_jid, numero, nombre, odoo_partner_id, fuente, confianza, evidencia)
-             VALUES ($1, $2, $3, $4, 'cotizacion', $5, $6)
+             VALUES ($1, $2, $3, $4, $8, $5, $6)
              ON CONFLICT (chat_jid) DO UPDATE
                 SET numero = COALESCE(EXCLUDED.numero, whatsapp_chat_identidad.numero),
                     nombre = EXCLUDED.nombre, odoo_partner_id = EXCLUDED.odoo_partner_id,
-                    fuente = 'cotizacion', confianza = EXCLUDED.confianza,
+                    fuente = EXCLUDED.fuente, confianza = EXCLUDED.confianza,
                     evidencia = whatsapp_chat_identidad.evidencia || EXCLUDED.evidencia, updated_at = NOW()
               WHERE whatsapp_chat_identidad.fuente <> ALL($7::text[])`,
-            [d.chat, p.numero || null, p.nombre || d.partnerNombre, d.partnerId, d.confianza, d.evidencia, FUENTES_FIJAS],
+            [d.chat, d.numero || p.numero || null, p.nombre || d.partnerNombre, d.partnerId, d.confianza, d.evidencia,
+                FUENTES_FIJAS, d.fuente],
         );
         guardados += rowCount;
     }
-    return { chats_con_cotizaciones: todas.size, identificados: decididos.length, guardados, por_confianza: porConfianza };
+    return { chats_con_cotizaciones: todas.size, identificados: decididos.length, guardados, por_confianza: porConfianza, por_telefono: porTelefono };
+}
+
+/**
+ * Número real de los chats decididos y cliente de Odoo con ese teléfono (solo lee Odoo).
+ * @returns {Promise<[Map<string, object>, Map<string, string>, Set<number>]>} [chat → cliente por teléfono, chat → número, contactos con teléfono]
+ */
+async function clientesPorNumero(decididos, existentes) {
+    const evidencia = new Map(existentes.map((e) => [e.chat_jid, e.evidencia]));
+    const numeros = new Map();
+    for (const d of decididos) {
+        const n = reglas.numeroDelChat(d.chat, evidencia.get(d.chat));
+        if (n) numeros.set(d.chat, n);
+    }
+    const porTelefono = new Map();
+    if (!numeros.size) return [porTelefono, numeros, new Set()];
+    const telefonos = await readOdooPhones();
+    const indice = buildPhoneIndex(telefonos);
+    const conTelefono = new Set(telefonos.map((p) => p.id));
+    // Todos los contactos con cada teléfono: en Odoo hay clientes cargados dos veces
+    const idsPorKey = new Map();
+    for (const p of telefonos) {
+        const k = phoneKey(p.phone);
+        if (!k) continue;
+        if (!idsPorKey.has(k)) idsPorKey.set(k, []);
+        idsPorKey.get(k).push(p.id);
+    }
+    for (const [chat, numero] of numeros) {
+        const key = phoneKey(numero);
+        const p = indice.find(key);
+        if (p) porTelefono.set(chat, { partnerId: p.id, partnerNombre: p.name, numero, ids: idsPorKey.get(key) || [p.id] });
+    }
+    return [porTelefono, numeros, conTelefono];
 }
 
 /** Número que WhatsApp sí relacionó con el lid ([{ chat, numero }]). El nombre sale de la agenda. */

@@ -16,14 +16,19 @@ import {
     coincidenciasPorProveedor,
     estaRepartido,
     estaVinculado,
+    contarMotivos,
+    filtrarMotivo,
     filtrarSolapa,
+    MOTIVOS,
     linkDelProducto,
     listaDelProveedor,
     listasParaPdf,
     ofertaMasBarata,
+    opcionesProveedorOdoo,
     partesDe,
     proveedoresDelPedido,
     qtyEn,
+    sinProveedorOdoo,
     vaA,
 } from './pedidoDestino';
 import { clienteCorto, esperasPorProducto, reponiblesDe, textoEspera } from './cotizacionesNeggo';
@@ -33,6 +38,42 @@ const ETIQUETA_ACCESO = {
     clave: 'Web con clave',
     pdf: 'Solo PDF',
 };
+
+// Columna de proveedores minimizada a una franja fina (nota #267); se recuerda en este navegador
+const PROVEEDORES_MIN_KEY = 'neggo.reposicion.proveedoresMinimizado';
+
+function leerProveedoresMinimizado() {
+    try { return localStorage.getItem(PROVEEDORES_MIN_KEY) === '1'; } catch { return false; }
+}
+
+// Iniciales para la franja minimizada: «Impotekno» → «IM», «El Renacer» → «ER»
+function iniciales(nombre) {
+    const palabras = String(nombre || '').trim().split(/\s+/).filter(Boolean);
+    if (palabras.length === 0) return '?';
+    if (palabras.length === 1) return palabras[0].slice(0, 2).toUpperCase();
+    return (palabras[0][0] + palabras[1][0]).toUpperCase();
+}
+
+// Flechita para minimizar (para la izquierda) o volver a mostrar (para la derecha) la columna
+function BotonColumna({ minimizado, onToggle, t }) {
+    const [hovered, setHovered] = useState(false);
+    const texto = minimizado ? 'Mostrar la lista de proveedores' : 'Minimizar la lista de proveedores para ver más grande el pedido';
+    return (
+        <button type="button" onClick={onToggle} title={texto} aria-label={texto} aria-pressed={minimizado}
+            onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+            style={{
+                width: 28, height: 28, borderRadius: t.radius.sm, flexShrink: 0, padding: 0,
+                display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
+                color: hovered ? t.color.text : t.color.textMuted,
+                background: hovered ? t.color.surface : 'transparent',
+                border: `1px solid ${t.color.border}`, transition: 'background 120ms',
+            }}>
+            <span style={{ display: 'flex', transform: minimizado ? 'none' : 'rotate(180deg)' }}>
+                <Icon.ChevronRight size={16} />
+            </span>
+        </button>
+    );
+}
 
 function qtyInicial(it) {
     const n = Number(it.qty_decidida ?? it.qty_sugerida);
@@ -54,11 +95,22 @@ function Thumb({ it, onVerFoto, size }) {
     );
 }
 
+// Por qué está en la cola (nota 264)
+const ETIQUETA_MOTIVO = {
+    archivado: { label: 'Agotado', tone: 'danger', ayuda: 'Archivado en Odoo: se agotó' },
+    reponer: { label: 'Queda poco', tone: 'warn', ayuda: 'Lo marcaron para reponer: todavía queda algo' },
+    recorrida: { label: 'Recorrida', tone: 'warn', ayuda: 'Lo cargaron en la recorrida del depósito' },
+};
+
 export default function ArmarPedido({
-    items, cotizaciones = null, proveedorInicial = null, reponiendoCotiz = false, onReponerCotiz,
+    items: itemsCola, cotizaciones = null, proveedorInicial = null, reponiendoCotiz = false, onReponerCotiz,
     isMobile, onVerFoto, onVincular, onVerCatalogo, onError, onAviso, onChanged,
 }) {
     const { tokens: t } = useTheme();
+    // Filtro por motivo (nota 264): proveedores, PDF y búsqueda miran solo lo filtrado
+    const [motivo, setMotivo] = useState('todos');
+    const cuentaMotivos = useMemo(() => contarMotivos(itemsCola), [itemsCola]);
+    const items = useMemo(() => filtrarMotivo(itemsCola, motivo), [itemsCola, motivo]);
     const [proveedor, setProveedor] = useState(proveedorInicial?.nombre ?? null);
     // A quién va cada producto, si se cambió a mano: { [id]: [{ destino, qty }] } (nota 187)
     const [asignaciones, setAsignaciones] = useState({});
@@ -72,15 +124,32 @@ export default function ArmarPedido({
     const [generandoPdf, setGenerandoPdf] = useState(null);
     // Buscador en todos los proveedores (nota 188)
     const [busqueda, setBusqueda] = useState('');
+    // Columna de proveedores minimizada (nota #267), solo en compu
+    const [columnaMinGuardada, setColumnaMinGuardada] = useState(leerProveedoresMinimizado);
+    const columnaMin = !isMobile && columnaMinGuardada;
+    const toggleColumna = () => {
+        const nuevo = !columnaMinGuardada;
+        setColumnaMinGuardada(nuevo);
+        try { localStorage.setItem(PROVEEDORES_MIN_KEY, nuevo ? '1' : '0'); } catch { /* sin storage: queda en memoria */ }
+    };
     const buscando = busqueda.trim().length > 0;
+    // Proveedor principal en Odoo para los que no tienen (nota 254)
+    const [proveedoresOdoo, setProveedoresOdoo] = useState([]);
+    const [asignarA, setAsignarA] = useState('');
+    const [asignandoFila, setAsignandoFila] = useState(null); // { id, nombre }
+    const [guardandoProv, setGuardandoProv] = useState(false);
 
     useEffect(() => {
         let vivo = true;
         api.get('/reposicion/accesos').then(res => {
             if (vivo && res.success) setAccesos(res.data || []);
         });
+        api.get('/reposicion/proveedores').then(res => {
+            if (vivo && res.success) setProveedoresOdoo(res.data || []);
+        });
         return () => { vivo = false; };
     }, []);
+    const opcionesProveedor = useMemo(() => opcionesProveedorOdoo(proveedoresOdoo, accesos), [proveedoresOdoo, accesos]);
 
     useEffect(() => {
         setQtys(prev => {
@@ -122,6 +191,7 @@ export default function ArmarPedido({
         if (!proveedorInicial?.nombre) return;
         setProveedor(proveedorInicial.nombre);
         setSolapa('todos');
+        setMotivo('todos');
     }, [proveedorInicial]);
 
     // Lo que esperan los clientes en cotizaciones «Pendiente» de Neggo (nota 149)
@@ -253,6 +323,33 @@ export default function ArmarPedido({
         onChanged();
     };
 
+    // Carga el proveedor como principal en Odoo Neggo (nota 254): el producto pasa a su tarjeta
+    const asignarProveedor = async (lista, nombre) => {
+        if (!nombre) { onError('Elegí un proveedor'); return; }
+        if (!lista.length) { onError('Tildá al menos un producto'); return; }
+        setGuardandoProv(true);
+        onError(null);
+        const res = await api.post('/reposicion/proveedor-principal', {
+            odoo_ids: lista.map(it => it.odoo_id),
+            proveedor: nombre,
+        });
+        setGuardandoProv(false);
+        if (!res.success) { onError(res.error || 'No se pudo asignar el proveedor'); return; }
+        const { vendor_name: cargado, asignados = [], errores = [] } = res.data || {};
+        const hechos = new Set(asignados);
+        const ids = new Set(lista.filter(it => hechos.has(it.odoo_id)).map(it => it.id));
+        const sinIds = (prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.has(Number(id))));
+        setElegidos(sinIds);
+        setAsignaciones(sinIds);
+        setAsignandoFila(null);
+        if (ids.size) {
+            const texto = ids.size === 1 ? `«${lista.find(it => ids.has(it.id)).name}» quedó` : `${ids.size} productos quedaron`;
+            onAviso(`${texto} con ${cargado} como proveedor en Odoo.`);
+        }
+        if (errores.length) onError(`${errores.length} no se pudieron asignar: ${errores[0].error}`);
+        onChanged();
+    };
+
     const pdf = async () => {
         const lista = tildados
             .map(it => ({ ...it, qty: qtyAca(it) }))
@@ -352,10 +449,56 @@ export default function ArmarPedido({
         ['vinculados', `Vinculados · ${vinculados}`],
     ];
 
+    const filtroMotivo = (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: isMobile ? '0 12px' : undefined }}>
+            <span style={{ fontSize: t.font.size.xs, color: t.color.textMuted, fontFamily: t.font.family }}>Motivo</span>
+            {MOTIVOS.filter(([id]) => id === 'todos' || cuentaMotivos[id] > 0 || motivo === id).map(([id, label]) => {
+                const activo = motivo === id;
+                const tono = id === 'archivado' ? t.color.danger : id === 'todos' ? t.color.text : t.color.warn;
+                return (
+                    <button
+                        key={id}
+                        type="button"
+                        onClick={() => setMotivo(id)}
+                        aria-pressed={activo}
+                        style={{
+                            border: `1px solid ${activo ? tono : t.color.border}`,
+                            borderRadius: t.radius.full,
+                            padding: '4px 12px',
+                            minHeight: isMobile ? 36 : undefined,
+                            background: activo ? t.color.surface2 : t.color.surface,
+                            color: activo ? tono : t.color.text,
+                            fontWeight: activo ? t.font.weight.semibold : t.font.weight.regular,
+                            cursor: 'pointer',
+                            fontSize: t.font.size.sm,
+                            fontFamily: t.font.family,
+                            ...t.numericStyle,
+                        }}
+                    >
+                        {label} · {fmtInt(cuentaMotivos[id])}
+                    </button>
+                );
+            })}
+        </div>
+    );
+
+    if (!items.length) {
+        return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {filtroMotivo}
+                <div style={{ padding: 24, border: borde, borderRadius: t.radius.lg, background: t.color.surface, fontSize: t.font.size.sm, color: t.color.textMuted, fontFamily: t.font.family, textAlign: 'center' }}>
+                    No hay pendientes con este motivo.
+                </div>
+            </div>
+        );
+    }
+
     return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {filtroMotivo}
         <div style={{
             display: 'grid',
-            gridTemplateColumns: isMobile ? '1fr' : '240px 1fr',
+            gridTemplateColumns: isMobile ? '1fr' : columnaMin ? '52px 1fr' : '240px 1fr',
             border: borde,
             borderRadius: t.radius.lg,
             overflow: 'hidden',
@@ -380,16 +523,48 @@ export default function ArmarPedido({
                         {botonTodas}
                         {buscador}
                     </div>
+                ) : columnaMin ? (
+                    <div style={{ padding: '10px 0', borderBottom: borde, display: 'flex', justifyContent: 'center' }}>
+                        <BotonColumna minimizado onToggle={toggleColumna} t={t} />
+                    </div>
                 ) : (
                     <div style={{ padding: '12px 14px', borderBottom: borde }}>
-                        <div style={{ fontSize: t.font.size.sm, fontWeight: t.font.weight.semibold, color: t.color.text, fontFamily: t.font.family }}>A quién se le pide</div>
-                        <div style={{ fontSize: t.font.size.xs, color: t.color.textMuted, fontFamily: t.font.family, marginBottom: 8 }}>Más barato, el principal o el que elijas</div>
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                                <div style={{ fontSize: t.font.size.sm, fontWeight: t.font.weight.semibold, color: t.color.text, fontFamily: t.font.family }}>A quién se le pide</div>
+                                <div style={{ fontSize: t.font.size.xs, color: t.color.textMuted, fontFamily: t.font.family, marginBottom: 8 }}>Más barato, el principal o el que elijas</div>
+                            </div>
+                            <BotonColumna minimizado={false} onToggle={toggleColumna} t={t} />
+                        </div>
                         {botonTodas}
                         {buscador}
                     </div>
                 )}
                 {gruposVisibles.map(g => {
                     const activo = g.nombre === proveedor;
+                    if (columnaMin) {
+                        // Franja fina: iniciales del proveedor; el nombre y la cantidad quedan en el cartelito
+                        const n = coincidencias ? coincidencias.get(g.nombre) : g.n;
+                        return (
+                            <button
+                                key={g.nombre}
+                                type="button"
+                                onClick={() => { setProveedor(g.nombre); setSolapa('todos'); }}
+                                title={`${g.nombre} · ${n} producto${n === 1 ? '' : 's'}${g.sin > 0 ? ` · ${g.sin} sin asignar` : ''}`}
+                                aria-label={g.nombre}
+                                aria-pressed={activo}
+                                style={{
+                                    display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
+                                    padding: '8px 0', border: 'none', borderBottom: borde,
+                                    background: activo ? t.color.surface : 'transparent',
+                                    cursor: 'pointer', flexShrink: 0, fontFamily: t.font.family,
+                                }}
+                            >
+                                <span style={{ fontSize: t.font.size.xs, fontWeight: activo ? t.font.weight.semibold : t.font.weight.medium, color: activo ? t.color.primary : t.color.text }}>{iniciales(g.nombre)}</span>
+                                <span style={{ fontSize: t.font.size.xs, color: t.color.textMuted, ...t.numericStyle }}>{n}</span>
+                            </button>
+                        );
+                    }
                     const acc = accesoDe(g.nombre, accesos);
                     const nClientes = esperas.size
                         ? items.filter(it => esperas.has(it.odoo_id) && vaA(it, g.nombre, asignaciones[it.id])).length
@@ -485,6 +660,32 @@ export default function ArmarPedido({
                     ))}
                 </div>
 
+                {claveNombre(proveedor) === claveNombre('Sin proveedor') && (
+                    <div style={{ padding: '10px 16px', borderBottom: borde, background: t.color.surface2, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ flex: 1, minWidth: 220, fontSize: t.font.size.xs, color: t.color.textMuted, fontFamily: t.font.family }}>
+                            No tienen proveedor en Odoo. El que elijas queda cargado como principal en Odoo Neggo y el producto pasa a su tarjeta.
+                        </span>
+                        <select
+                            value={asignarA}
+                            onChange={e => setAsignarA(e.target.value)}
+                            aria-label="Proveedor para los tildados"
+                            style={{
+                                maxWidth: 220, padding: '4px 6px', border: borde, borderRadius: t.radius.sm,
+                                background: t.color.surface, color: t.color.text,
+                                fontFamily: t.font.family, fontSize: t.font.size.xs,
+                            }}
+                        >
+                            <option value="">Elegí un proveedor</option>
+                            {opcionesProveedor.map(n => <option key={n} value={n}>{n}</option>)}
+                        </select>
+                        <Button size="sm" variant="primary" disabled={guardandoProv || !asignarA || tildados.length === 0}
+                            title={tildados.length === 0 ? 'Tildá los productos que son de ese proveedor' : undefined}
+                            onClick={() => asignarProveedor(tildados, asignarA)}>
+                            {guardandoProv && !asignandoFila ? 'Guardando en Odoo…' : `Asignar a los tildados (${tildados.length})`}
+                        </Button>
+                    </div>
+                )}
+
                 <div>
                     {visibles.length === 0 && buscando && (
                         <div style={{ padding: 16, fontSize: t.font.size.sm, color: t.color.textMuted, fontFamily: t.font.family }}>
@@ -546,8 +747,15 @@ export default function ArmarPedido({
                                 <div style={{ flex: 1, minWidth: 160 }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                         <span style={{ fontWeight: t.font.weight.medium, color: t.color.text, fontSize: t.font.size.sm, fontFamily: t.font.family }}>{it.name}</span>
+                                        {ETIQUETA_MOTIVO[it.origen] && (
+                                            <span title={ETIQUETA_MOTIVO[it.origen].ayuda} style={{ display: 'inline-flex' }}>
+                                                <Badge tone={ETIQUETA_MOTIVO[it.origen].tone} dot>{ETIQUETA_MOTIVO[it.origen].label}</Badge>
+                                            </span>
+                                        )}
                                         <Badge tone={asignado ? 'success' : 'warn'}>{asignado ? 'Asignado' : 'Sin asignar'}</Badge>
                                         {noDisponible && <Badge tone="danger">No disponible</Badge>}
+                                        {/* Encargado desde Productos sin estar en Neggo (nota 253) */}
+                                        {it.es_nuevo && <Badge tone="accent">Nuevo</Badge>}
                                     </div>
                                     {esperas.has(it.odoo_id) && (
                                         <div
@@ -599,6 +807,38 @@ export default function ArmarPedido({
                                             </button>
                                         </div>
                                     )}
+                                    {sinProveedorOdoo(it) && !enReparto && (
+                                        asignandoFila?.id === it.id ? (
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                                                <select
+                                                    value={asignandoFila.nombre}
+                                                    onChange={e => setAsignandoFila({ id: it.id, nombre: e.target.value })}
+                                                    aria-label={`Proveedor en Odoo para ${it.name}`}
+                                                    style={{
+                                                        maxWidth: 220, padding: '2px 6px', border: borde, borderRadius: t.radius.sm,
+                                                        background: t.color.surface, color: t.color.text,
+                                                        fontFamily: t.font.family, fontSize: t.font.size.xs,
+                                                    }}
+                                                >
+                                                    <option value="">Elegí un proveedor</option>
+                                                    {opcionesProveedor.map(n => <option key={n} value={n}>{n}</option>)}
+                                                </select>
+                                                <Button size="sm" variant="primary" disabled={guardandoProv || !asignandoFila.nombre}
+                                                    onClick={() => asignarProveedor([it], asignandoFila.nombre)}>
+                                                    {guardandoProv ? 'Guardando…' : 'Guardar en Odoo'}
+                                                </Button>
+                                                <Button size="sm" variant="ghost" disabled={guardandoProv} onClick={() => setAsignandoFila(null)}>Cancelar</Button>
+                                            </div>
+                                        ) : (
+                                            <div style={{ marginTop: 4 }}>
+                                                <button type="button" style={linkChico}
+                                                    title="Lo carga como proveedor principal en Odoo Neggo"
+                                                    onClick={() => setAsignandoFila({ id: it.id, nombre: asignarA })}>
+                                                    Asignar proveedor
+                                                </button>
+                                            </div>
+                                        )
+                                    )}
                                     {enReparto && (
                                         <div style={{ marginTop: 6, padding: 8, border: borde, borderRadius: t.radius.sm, background: t.color.surface2 }}>
                                             <div style={{ fontSize: t.font.size.xs, color: t.color.textMuted, fontFamily: t.font.family, marginBottom: 4 }}>
@@ -644,11 +884,14 @@ export default function ArmarPedido({
                                     <span style={{ fontSize: t.font.size.xs, color: t.color.textMuted, fontFamily: t.font.family }}>Entra al PDF</span>
                                 )}
                                 {/* Aunque ya esté asignado se pueden sumar o cambiar proveedores (nota 187) */}
-                                <Button size="sm" variant={asignado ? 'ghost' : 'secondary'} leftIcon={<Icon.Link size={12} />}
-                                    title={asignado ? 'Sumar otro proveedor o cambiar los vínculos' : undefined}
-                                    onClick={() => onVincular(it)}>
-                                    {asignado ? 'Vínculos' : 'Vincular'}
-                                </Button>
+                                {/* Un nuevo no tiene producto de Odoo: se vincula desde Productos */}
+                                {!it.es_nuevo && (
+                                    <Button size="sm" variant={asignado ? 'ghost' : 'secondary'} leftIcon={<Icon.Link size={12} />}
+                                        title={asignado ? 'Sumar otro proveedor o cambiar los vínculos' : undefined}
+                                        onClick={() => onVincular(it)}>
+                                        {asignado ? 'Vínculos' : 'Vincular'}
+                                    </Button>
+                                )}
                                 <input
                                     type="number"
                                     min={0}
@@ -759,6 +1002,7 @@ export default function ArmarPedido({
                     </div>
                 )}
             </div>
+        </div>
         </div>
     );
 }

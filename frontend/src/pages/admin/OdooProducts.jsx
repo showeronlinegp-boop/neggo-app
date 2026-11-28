@@ -16,6 +16,7 @@ import FotoAmpliada from '../../components/common/FotoAmpliada';
 import MiniaturaFoto from '../../components/common/MiniaturaFoto';
 import * as Icon from '../../components/common/icons';
 import PublicarWhatsApp from '../../components/whatsapp/PublicarWhatsApp';
+import CorreccionPrecios, { HistorialPrecios } from '../../components/productos/CorreccionPrecios';
 
 const fmtDate = (iso) => {
     if (!iso) return '—';
@@ -49,17 +50,23 @@ export default function OdooProducts() {
     const [subiendoFoto, setSubiendoFoto] = useState(null);
     const [publicando, setPublicando] = useState(null);
     const cerrarFoto = useCallback(() => setFoto(null), []);
+    // Corrección masiva de precios (nota 271): odoo_id tildados, de esta página o de todo el filtro
+    const [tildados, setTildados] = useState(() => new Set());
+    const [tildandoFiltro, setTildandoFiltro] = useState(false);
+    const [corrigiendo, setCorrigiendo] = useState(false);
+    const [historial, setHistorial] = useState(false);
+
+    const filtros = useCallback(() => ({
+        company, search: search || undefined,
+        include_inactive: includeInactive ? 'true' : 'false',
+        sin_imagen: sinImagen ? 'true' : 'false',
+        categoria: categoria || undefined,
+    }), [company, search, includeInactive, sinImagen, categoria]);
 
     const load = useCallback(async () => {
         setLoading(true); setError(null);
         try {
-            const res = await api.get('/products/odoo', {
-                company, search: search || undefined,
-                include_inactive: includeInactive ? 'true' : 'false',
-                sin_imagen: sinImagen ? 'true' : 'false',
-                categoria: categoria || undefined,
-                limit: LIMIT, offset: page * LIMIT,
-            });
+            const res = await api.get('/products/odoo', { ...filtros(), limit: LIMIT, offset: page * LIMIT });
             if (res.success) {
                 const rows = res.data?.data || res.data || [];
                 setProducts(rows); setTotal(res.pagination?.total || 0);
@@ -67,9 +74,46 @@ export default function OdooProducts() {
             } else setError(res.error || 'Error cargando productos');
         } catch (err) { setError(err.message); }
         finally { setLoading(false); }
-    }, [company, search, includeInactive, sinImagen, categoria, page]);
+    }, [filtros, page]);
 
     useEffect(() => { load(); }, [load]);
+
+    // Las tildes son de una empresa: al cambiar de empresa se limpian
+    useEffect(() => { setTildados(new Set()); }, [company]);
+
+    const tildar = (id) => setTildados(prev => {
+        const n = new Set(prev);
+        if (n.has(id)) n.delete(id); else n.add(id);
+        return n;
+    });
+    const paginaTildada = products.length > 0 && products.every(p => tildados.has(p.odoo_id));
+    const tildarPagina = () => setTildados(prev => {
+        const n = new Set(prev);
+        products.forEach(p => { if (paginaTildada) n.delete(p.odoo_id); else n.add(p.odoo_id); });
+        return n;
+    });
+    // Trae los odoo_id de todo el filtro, de a 500
+    const tildarFiltro = async () => {
+        setTildandoFiltro(true); setError(null);
+        const ids = new Set(tildados);
+        try {
+            for (let offset = 0; offset < total; offset += 500) {
+                const res = await api.get('/products/odoo', { ...filtros(), limit: 500, offset });
+                if (!res.success) throw new Error(res.error || 'No se pudo traer el filtro');
+                const rows = res.data?.data || res.data || [];
+                rows.forEach(r => ids.add(r.odoo_id));
+                if (rows.length < 500) break;
+            }
+            setTildados(ids);
+        } catch (err) { setError(err.message); }
+        finally { setTildandoFiltro(false); }
+    };
+    // Corregir precios escribe en Odoo: solo admin
+    const puedeCorregir = user?.role === 'admin';
+    const correccionTerminada = (l) => {
+        load();
+        if (l.estado === 'aplicado' && !l.errores) setTildados(new Set());
+    };
 
     // Categorías de la empresa elegida (con cuántos productos hay), para el filtro
     useEffect(() => {
@@ -176,6 +220,12 @@ export default function OdooProducts() {
         verticalAlign: 'middle', fontFamily: t.font.family,
     };
 
+    const estiloCasilla = { width: 16, height: 16, cursor: 'pointer', accentColor: t.color.primary, margin: 0 };
+    const casilla = (p) => (
+        <input type="checkbox" checked={tildados.has(p.odoo_id)} onChange={() => tildar(p.odoo_id)}
+            aria-label={`Tildar ${p.name}`} style={estiloCasilla} />
+    );
+
     // Botones de cada producto: los usan la tabla y la lista del celu
     const acciones = (p, enCelu) => {
         const ancho = enCelu ? { flex: 1 } : undefined;
@@ -275,6 +325,31 @@ export default function OdooProducts() {
                 </div>
             </Card>
 
+            {/* Selección para corregir precios en masa (solo admin: escribe en Odoo) */}
+            {puedeCorregir && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: t.space[2], flexWrap: 'wrap', fontFamily: t.font.family, fontSize: t.font.size.sm, color: t.color.textMuted, ...t.numericStyle }}>
+                    <span>
+                        <span style={{ fontWeight: t.font.weight.semibold, color: tildados.size ? t.color.text : t.color.textMuted }}>{tildados.size.toLocaleString('es-AR')}</span> tildados
+                    </span>
+                    {total > 0 && (
+                        <Button size="sm" variant="ghost" disabled={tildandoFiltro} onClick={tildarFiltro}>
+                            {tildandoFiltro ? 'Tildando…' : `Tildar los ${total.toLocaleString('es-AR')} del filtro`}
+                        </Button>
+                    )}
+                    {tildados.size > 0 && (
+                        <Button size="sm" variant="ghost" onClick={() => setTildados(new Set())}>Destildar</Button>
+                    )}
+                    <div style={{ flex: 1 }} />
+                    <Button size="sm" variant="ghost" leftIcon={<Icon.Activity size={13} />} onClick={() => setHistorial(true)}>
+                        Historial de precios
+                    </Button>
+                    <Button size="sm" variant="primary" leftIcon={<Icon.Edit2 size={13} />} disabled={!tildados.size}
+                        onClick={() => { setError(null); setAviso(null); setCorrigiendo(true); }}>
+                        Corregir precios
+                    </Button>
+                </div>
+            )}
+
             {/* Error */}
             {error && (
                 <div style={{ background: t.color.dangerSoft, color: t.color.danger, padding: '12px 16px', borderRadius: t.radius.sm, fontSize: t.font.size.sm, fontFamily: t.font.family }}>
@@ -306,6 +381,7 @@ export default function OdooProducts() {
                         {products.map((p, i) => (
                             <div key={p.id} style={{ padding: t.space[3], borderTop: i ? `1px solid ${t.color.border}` : 'none', display: 'flex', flexDirection: 'column', gap: t.space[2], fontFamily: t.font.family }}>
                                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: t.space[3] }}>
+                                    {puedeCorregir && <div style={{ paddingTop: 2 }}>{casilla(p)}</div>}
                                     <MiniaturaFoto p={p} size={56} onVerFoto={setFoto}
                                         onSubirFoto={puedeSubirFoto ? subirFoto : null} subiendoFoto={subiendoFoto} />
                                     <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -329,6 +405,12 @@ export default function OdooProducts() {
                         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                             <thead>
                                 <tr>
+                                    {puedeCorregir && (
+                                        <th style={{ ...thStyle, width: 1 }}>
+                                            <input type="checkbox" checked={paginaTildada} onChange={tildarPagina}
+                                                aria-label="Tildar esta página" style={estiloCasilla} />
+                                        </th>
+                                    )}
                                     <th style={{ ...thStyle, width: 1 }}>Foto</th>
                                     <th style={thStyle}>ID Odoo</th>
                                     <th style={thStyle}>Nombre</th>
@@ -345,7 +427,8 @@ export default function OdooProducts() {
                             </thead>
                             <tbody>
                                 {products.map(p => (
-                                    <tr key={p.id}>
+                                    <tr key={p.id} style={tildados.has(p.odoo_id) ? { background: t.color.primarySoft } : undefined}>
+                                        {puedeCorregir && <td style={{ ...tdStyle, padding: '6px 4px 6px 12px' }}>{casilla(p)}</td>}
                                         <td style={{ ...tdStyle, padding: '6px 12px' }}>
                                             <MiniaturaFoto p={p} size={40} onVerFoto={setFoto}
                                                 onSubirFoto={puedeSubirFoto ? subirFoto : null} subiendoFoto={subiendoFoto} />
@@ -402,6 +485,24 @@ export default function OdooProducts() {
                 onPublicado={(msg) => { setPublicando(null); setAviso(msg); }}
                 t={t}
             />
+
+            {puedeCorregir && (
+                <>
+                    <CorreccionPrecios
+                        isOpen={corrigiendo}
+                        onClose={() => setCorrigiendo(false)}
+                        company={company}
+                        odooIds={[...tildados]}
+                        onTerminado={correccionTerminada}
+                    />
+                    <HistorialPrecios
+                        isOpen={historial}
+                        onClose={() => setHistorial(false)}
+                        company={company}
+                        onCambio={load}
+                    />
+                </>
+            )}
 
             <ConfirmDialog
                 isOpen={!!confirmar}

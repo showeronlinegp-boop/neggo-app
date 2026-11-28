@@ -29,6 +29,8 @@ const C = {
     infoBg:    _tk.color.primarySoft,
     blue:      _tk.color.primary,
     checkedBg: _tk.color.successSoft,
+    // Violeta de Preventas: no hay token, es el mismo que usa la pestaña Preventa
+    preventa:  '#7B1FA2',
 };
 
 // La cantidad confirmada de un código es la suma de todos sus renglones.
@@ -749,9 +751,11 @@ const esMismoProveedor = (a, b) => {
     return !!na && !!nb && (na.includes(nb) || nb.includes(na));
 };
 
-function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactivating, onReponer, reponiendo, onLinked, onCreated, creating, lastScannedId, preventaMatchMap = {}, onUpdateOdooProduct, onUploadSupplierPhoto, onUploadPhoto, onAssignSupplier, onAssignWebCateg, onPublishWhatsApp, costoEnvio = 0, totalFacturaMonto = 0, onPreventaBadgeClick, odooCategories = [], odooWebCategories = [], onVinculoCambio, onUsarFotoVinculo }) {
+function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactivating, onArchivar, archivando, onReponer, reponiendo, onLinked, onCreated, creating, lastScannedId, preventaMatchMap = {}, onUpdateOdooProduct, onUploadSupplierPhoto, onUploadPhoto, onAssignSupplier, onAssignWebCateg, onPublishWhatsApp, costoEnvio = 0, totalFacturaMonto = 0, onPreventaBadgeClick, odooCategories = [], odooWebCategories = [], onVinculoCambio, onUsarFotoVinculo, onPreventaLink }) {
     const isMobile = useIsMobile();
     const [linkingOpen, setLinkingOpen] = useState(false);
+    // Archivar pide un segundo toque: escribe en Odoo y saca el producto del PdV
+    const [confirmArchivar, setConfirmArchivar] = useState(false);
     const [precioVentaInput, setPrecioVentaInput] = useState('');
     const [editandoPrecio, setEditandoPrecio] = useState(false);
     const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -912,6 +916,10 @@ function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactiv
     const isInactive = isMatched && item.odoo_active === false;
     const isHighlighted = item.id === lastScannedId;
     const isComplete = isMatched && (item.received_qty || 0) >= item.cantidad;
+    // Archivar solo productos de Neggo activos (Preventas se archiva desde Sync Preventas)
+    const puedeArchivar = Boolean(onArchivar) && isMatched && !isInactive && item.odoo_product_id
+        && (item.odoo_company || 'neggo') === 'neggo';
+    const archivarAhora = () => { setConfirmArchivar(false); onArchivar(item); };
 
     let borderColor = isHighlighted ? C.blue : isNew ? '#EF9A9A' : isInactive ? '#FFB74D' : isComplete ? C.success : C.border;
     let bgColor     = isHighlighted ? '#EBF5FF' : isComplete ? '#F1F8E9' : C.white;
@@ -1149,6 +1157,11 @@ function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactiv
                             <button type="button" onClick={() => onCreated(item.id)} disabled={creating === item.id} style={tapStyle('primary', { opacity: creating === item.id ? 0.6 : 1 })}>
                                 {creating === item.id ? '⏳' : '+ Crear'}
                             </button>
+                            {onPreventaLink && (
+                                <button type="button" onClick={() => onPreventaLink(item)} title="Vincular a una cotización de Preventas" style={tapStyle('ghost', { color: C.preventa, border: `1px solid ${C.preventa}` })}>
+                                    🛒 Preventa
+                                </button>
+                            )}
                             {/* Con unidades en preventa no se ofrece: esa cantidad sigue contando para preventa */}
                             {!(item.preventa_qty_confirmed > 0) && (
                                 <button type="button" onClick={() => onReject(item.id)} style={tapStyle('danger')}>Descartar</button>
@@ -1180,6 +1193,16 @@ function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactiv
                                 {reactivating === item.id ? '⏳' : 'Reactivar'}
                             </button>
                         )}
+                        {puedeArchivar && (confirmArchivar ? (
+                            <>
+                                <button type="button" onClick={archivarAhora} style={tapStyle('danger')}>Sí, archivar</button>
+                                <button type="button" onClick={() => setConfirmArchivar(false)} style={tapStyle('muted')}>No</button>
+                            </>
+                        ) : (
+                            <button type="button" onClick={() => setConfirmArchivar(true)} disabled={archivando === item.id} style={tapStyle('muted')}>
+                                {archivando === item.id ? '⏳' : 'Archivar'}
+                            </button>
+                        ))}
                         <button type="button" onClick={() => setLinkingOpen(true)} style={tapStyle('blue')}>Cambiar</button>
                         <button type="button" onClick={() => onLinked(item.id, null)} style={tapStyle('muted')}>Soltar</button>
                         <button type="button" onClick={() => onReject(item.id)} style={tapStyle('danger', { flex: 'none' })}>✕</button>
@@ -1492,6 +1515,15 @@ function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactiv
                         >
                             {creating === item.id ? '⏳ Creando...' : '+ Crear en Odoo'}
                         </button>
+                        {onPreventaLink && (
+                            <button
+                                onClick={() => onPreventaLink(item)}
+                                title="Vincular a una cotización de Preventas"
+                                style={{ padding: '6px 14px', fontSize: '12px', fontWeight: 'bold', borderRadius: '4px', border: `1px solid ${C.preventa}`, backgroundColor: C.white, color: C.preventa, cursor: 'pointer' }}
+                            >
+                                🛒 Vincular a Preventa
+                            </button>
+                        )}
                         {/* Con unidades en preventa no se ofrece: esa cantidad sigue contando para preventa */}
                         {!(item.preventa_qty_confirmed > 0) && (
                             <button
@@ -1838,6 +1870,25 @@ function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactiv
                                         {reponiendo === item.id ? '⏳' : '📦 Reponer'}
                                     </button>
                                 )}
+                                {puedeArchivar && (confirmArchivar ? (
+                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: C.text }}>
+                                        ¿Archivar en Odoo?
+                                        <button onClick={archivarAhora}
+                                            style={{ padding: '4px 10px', fontSize: '11px', fontWeight: 'bold', borderRadius: '4px', border: `1px solid ${C.error}`, backgroundColor: C.error, color: C.white, cursor: 'pointer' }}>
+                                            Sí, archivar
+                                        </button>
+                                        <button onClick={() => setConfirmArchivar(false)}
+                                            style={{ padding: '4px 10px', fontSize: '11px', fontWeight: 'bold', borderRadius: '4px', border: `1px solid ${C.gray}`, backgroundColor: 'transparent', color: C.gray, cursor: 'pointer' }}>
+                                            No
+                                        </button>
+                                    </span>
+                                ) : (
+                                    <button onClick={() => setConfirmArchivar(true)} disabled={archivando === item.id}
+                                        title="Archivar el producto en Odoo Neggo (lo saca del PdV y lo suma a Reposición como agotado)"
+                                        style={{ padding: '4px 10px', fontSize: '11px', fontWeight: 'bold', borderRadius: '4px', border: `1px solid ${C.warning}`, backgroundColor: 'transparent', color: C.warning, cursor: archivando === item.id ? 'not-allowed' : 'pointer', opacity: archivando === item.id ? 0.6 : 1 }}>
+                                        {archivando === item.id ? '⏳ Archivando...' : '🗄 Archivar'}
+                                    </button>
+                                ))}
                                 <button onClick={() => setLinkingOpen(true)}
                                     style={{ padding: '4px 10px', fontSize: '11px', fontWeight: 'bold', borderRadius: '4px', border: `1px solid ${C.blue}`, backgroundColor: 'transparent', color: C.blue, cursor: 'pointer' }}>
                                     🔗 Cambiar
@@ -2270,6 +2321,7 @@ function PreventaLinkModal({ item, quotations, loading, incluyeOrdenes, onSave, 
             quotation_id:   selected.quotation?.id   || null,
             quotation_name: selected.quotation?.name || null,
             client:         selected.quotation?.client || null,
+            unit_price:     selected.unit_price != null ? selected.unit_price : null,
             qty: q,
         });
     };
@@ -2358,7 +2410,7 @@ function PreventaLinkModal({ item, quotations, loading, incluyeOrdenes, onSave, 
 // =============================================
 // Tarjeta de ítem en el tab Preventa
 // =============================================
-function PreventaItemCard({ pi, confirmed, imagenId, insuficiente, discount = 0, onConfirm }) {
+function PreventaItemCard({ pi, confirmed, imagenId, insuficiente, discount = 0, asignaciones = [], onConfirm }) {
     const [saving, setSaving] = useState(false);
     const saveTimer = useRef(null);
     const userModified = useRef(false);
@@ -2370,20 +2422,37 @@ function PreventaItemCard({ pi, confirmed, imagenId, insuficiente, discount = 0,
             const gKey = c.product_id
                 ? `${c.client || ''}|||${c.state}|||${c.product_id}`
                 : `${c.client || ''}|||${c.state}|||__line_${c.line_id}`;
+            const linea = { quotation_id: c.quotation_id, quotation_name: c.quotation_name, client: c.client, product_id: c.product_id, quantity: c.quantity };
             if (groups.has(gKey)) {
                 const g = groups.get(gKey);
                 g.quantity += c.quantity;
                 g.subtotal = (g.subtotal || 0) + (c.subtotal || 0);
                 if (!g._quotation_names.includes(c.quotation_name)) g._quotation_names.push(c.quotation_name);
+                g._lineas.push(linea);
             } else {
-                groups.set(gKey, { ...c, _rowKey: `${c.quotation_id}-${c.line_id}`, _quotation_names: [c.quotation_name] });
+                groups.set(gKey, { ...c, _rowKey: `${c.quotation_id}-${c.line_id}`, _quotation_names: [c.quotation_name], _lineas: [linea] });
             }
         }
         return [...groups.values()];
     })();
 
+    // Nota 274: lo tildado por cotización queda guardado (preventa_asignaciones) para cruzarlo en Armado
+    const guardadas = Array.isArray(asignaciones) ? asignaciones : [];
+    const esDeLinea = (a, l) => Number(a.quotation_id) === Number(l.quotation_id)
+        && (!a.preventas_product_id || !l.product_id || Number(a.preventas_product_id) === Number(l.product_id));
+
     // Estado por cliente: checked (confirmado) + qty (cuánto — default = cotizado completo)
     const initState = (confirmedTotal) => {
+        if (guardadas.length > 0) {
+            const s = {};
+            for (const c of cotizacionesMerged) {
+                const qty = guardadas
+                    .filter(a => c._lineas.some(l => esDeLinea(a, l)))
+                    .reduce((sum, a) => sum + (parseInt(a.qty, 10) || 0), 0);
+                s[c._rowKey] = qty > 0 ? { checked: true, qty: Math.min(qty, c.quantity) } : { checked: false, qty: c.quantity };
+            }
+            return s;
+        }
         let remaining = confirmedTotal || 0;
         const s = {};
         for (const c of cotizacionesMerged) {
@@ -2414,6 +2483,26 @@ function PreventaItemCard({ pi, confirmed, imagenId, insuficiente, discount = 0,
         pi.ingreso_cantidad
     );
 
+    // Una fila puede juntar varias cotizaciones del mismo cliente: se llenan en orden.
+    // Lo guardado de cotizaciones que ya no aparecen (confirmadas, cerradas) se conserva.
+    const asignacionesDe = (s) => {
+        const out = [];
+        for (const c of cotizacionesMerged) {
+            const row = s[c._rowKey];
+            if (!row?.checked) continue;
+            let queda = row.qty;
+            for (const l of c._lineas) {
+                if (queda <= 0) break;
+                const toma = Math.min(queda, l.quantity);
+                out.push({ quotation_id: l.quotation_id, quotation_name: l.quotation_name, client: l.client, preventas_product_id: l.product_id || null, qty: toma });
+                queda -= toma;
+            }
+        }
+        const visibles = cotizacionesMerged.flatMap(c => c._lineas);
+        const fuera = guardadas.filter(a => !visibles.some(l => esDeLinea(a, l)));
+        return [...out, ...fuera];
+    };
+
     const totalConfirmado = calcTotal(rows);
     const disponibles     = pi.ingreso_cantidad - totalConfirmado;
 
@@ -2422,7 +2511,7 @@ function PreventaItemCard({ pi, confirmed, imagenId, insuficiente, discount = 0,
         clearTimeout(saveTimer.current);
         saveTimer.current = setTimeout(async () => {
             setSaving(true);
-            await onConfirm(calcTotal(newRows));
+            await onConfirm(calcTotal(newRows), asignacionesDe(newRows));
             setSaving(false);
         }, 400);
     };
@@ -2797,6 +2886,7 @@ export default function IngresoPreview() {
     const { user } = useAuth();
     const [reactivating, setReactivating] = useState(null);
     const [reponiendo, setReponiendo] = useState(null);
+    const [archivando, setArchivando] = useState(null);
     const [creating, setCreating]         = useState(null);
     const [createModal, setCreateModal]   = useState(null);
 
@@ -3004,6 +3094,20 @@ export default function IngresoPreview() {
         finally { setReactivating(null); }
     }, [ingresoId]);
 
+    // Archiva en Odoo Neggo (PdV off + archivado + cola de Reposición) y pasa el ítem a Inactivos
+    const handleArchivar = useCallback(async (item) => {
+        if (!item?.odoo_product_id) return;
+        setArchivando(item.id);
+        try {
+            const res = await api.patch(`/products/odoo/${item.odoo_product_id}/archive`, { company: 'neggo', archived: true });
+            if (res.success) {
+                setSuccess(`«${item.odoo_product_name || item.descripcion}» quedó archivado en Odoo y entró a Reposición como agotado. Lo ves en Inactivos.`);
+                setItems(prev => prev.map(i => i.odoo_product_id === item.odoo_product_id && (i.odoo_company || 'neggo') === 'neggo' ? { ...i, odoo_active: false } : i));
+            } else setError(res.error || 'No se pudo archivar en Odoo');
+        } catch (err) { setError(err.message); }
+        finally { setArchivando(null); }
+    }, []);
+
     const handleReponer = useCallback(async (item) => {
         if (!item?.odoo_product_id) return;
         setReponiendo(item.id);
@@ -3056,6 +3160,26 @@ export default function IngresoPreview() {
     useEffect(() => {
         if (activeTab === 'preventa') loadPreventaItems();
     }, [activeTab, loadPreventaItems]);
+
+    // Vínculos manuales viejos no guardaron el precio de venta: lo buscamos una vez en las
+    // cotizaciones/órdenes de Odoo (clave cotización|producto) para poder comparar con el costo.
+    const [preciosVinculos, setPreciosVinculos] = useState(null);
+    const faltaPrecioVinculo = items.some(i => (i.preventa_links || []).some(l => l.unit_price == null && l.quotation_id));
+    useEffect(() => {
+        if (activeTab !== 'preventa' || !faltaPrecioVinculo || preciosVinculos) return;
+        let cancelado = false;
+        api.get('/preventas/odoo-quotations?incluir_ordenes=1')
+            .then(res => {
+                if (cancelado) return;
+                const mapa = {};
+                for (const q of (res.success ? res.data || [] : [])) {
+                    for (const l of (q.lines || [])) mapa[`${q.id}|${l.product_id}`] = l.unit_price;
+                }
+                setPreciosVinculos(mapa);
+            })
+            .catch(() => { if (!cancelado) setPreciosVinculos({}); });
+        return () => { cancelado = true; };
+    }, [activeTab, faltaPrecioVinculo, preciosVinculos]);
 
     // Carga proactiva del match de preventa para mostrar el tag en todas las pestañas
     useEffect(() => {
@@ -3346,7 +3470,8 @@ export default function IngresoPreview() {
         ingreso, onItemUpdate: handleItemUpdate,
         onVinculoCambio: () => loadPreview({ silent: true }),
         onReject: handleReject, onReactivate: handleReactivate,
-        reactivating, onReponer: handleReponer, reponiendo,
+        reactivating, onArchivar: handleArchivar, archivando,
+        onReponer: handleReponer, reponiendo,
         onLinked: handleLinked, onCreated: handleCreateOdoo,
         creating, lastScannedId,
         preventaMatchMap,
@@ -3355,9 +3480,124 @@ export default function IngresoPreview() {
         onUpdateOdooProduct: null,
         onUploadSupplierPhoto: null,
         onPreventaBadgeClick: (item) => setPreventaDetailItem(item),
+        onPreventaLink: (item) => handleOpenPreventaLink(item),
         odooCategories,
         odooWebCategories,
     };
+
+    // Ítems sin match automático por código: se vinculan a mano a una cotización.
+    // Va también cuando ningún artículo matcheó (ej. todos nuevos).
+    const seccionVinculoManual = (() => {
+        const matchedIds = new Set(preventaItems.map(pi => pi.ingreso_item_id));
+        const sinMatch = items.filter(i =>
+            i.estado_item !== 'rejected' && !matchedIds.has(i.id)
+        );
+        if (sinMatch.length === 0) return null;
+        return (
+            <div style={{ marginTop: '12px', borderTop: `2px dashed #E1BEE7`, paddingTop: '12px' }}>
+                <p style={{ fontSize: '12px', color: '#7B1FA2', fontWeight: 'bold', marginBottom: '8px' }}>
+                    🔍 Sin match automático — podés vincularlos manualmente a {incluirOrdenes ? 'una cotización u orden' : 'una cotización'}
+                </p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {sinMatch.map(item => {
+                        // Links efectivos: array nuevo o legado de campo único
+                        const links = Array.isArray(item.preventa_links) && item.preventa_links.length > 0
+                            ? item.preventa_links
+                            : item.preventas_product_id
+                                ? [{ id: `legacy-${item.id}`, preventas_product_name: item.preventas_product_name, qty: item.preventa_qty_confirmed || 0, legacy: true }]
+                                : [];
+                        const totalLinked = links.reduce((s, l) => s + (l.qty || 0), 0);
+                        const remaining   = item.cantidad - totalLinked;
+                        const hasLinks    = links.length > 0;
+                        // Costo de compra por unidad, con el descuento del ítem o del ingreso
+                        const dtoItem   = item.discount_override != null
+                            ? parseFloat(item.discount_override)
+                            : parseFloat(ingreso.default_discount || 0);
+                        const packItem  = Math.max(1, parseInt(item.pack_size || 1, 10));
+                        const costoItem = Math.round(parseFloat(item.precio_unitario || 0) / packItem * (1 - (dtoItem || 0) / 100) * 100) / 100;
+
+                        return (
+                            <div key={item.id} style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '10px 14px', backgroundColor: hasLinks ? '#F9FBE7' : C.white, border: `1px solid ${hasLinks ? '#C5E1A5' : C.border}`, borderRadius: '6px', fontSize: '13px' }}>
+                                {/* Fila superior: código + descripción + cantidad total */}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                    {item.codigo && <span style={{ fontFamily: 'monospace', fontSize: '11px', backgroundColor: '#ECEFF1', padding: '2px 6px', borderRadius: '3px', color: '#455A64' }}>{item.codigo}</span>}
+                                    <span style={{ flex: 1, fontWeight: 'bold', color: C.text }}>{item.descripcion}</span>
+                                    <span style={{ color: C.gray, fontSize: '12px', fontFamily: 'monospace' }}>x{item.cantidad}</span>
+                                    {costoItem > 0 && (
+                                        <span style={{ color: C.gray, fontSize: '12px' }}>
+                                            Costo: <strong style={{ color: C.text, fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums' }}>${Number(costoItem).toLocaleString('es-AR')}</strong>
+                                            {dtoItem > 0 && <span style={{ fontSize: '10px' }}> ({dtoItem}% dto)</span>}
+                                        </span>
+                                    )}
+                                    {hasLinks && (
+                                        <span style={{ fontSize: '11px', fontWeight: 'bold', color: remaining === 0 ? C.success : C.warning }}>
+                                            {totalLinked}/{item.cantidad} asignadas
+                                        </span>
+                                    )}
+                                </div>
+
+                                {/* Lista de links */}
+                                {links.map(link => (
+                                    <div key={link.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', backgroundColor: '#E8F5E9', border: `1px solid #A5D6A7`, borderRadius: '4px', padding: '5px 10px', fontSize: '12px' }}>
+                                        <span style={{ color: '#2E7D32', flexShrink: 0 }}>✅</span>
+                                        <span style={{ flex: 1, color: '#2E7D32', fontWeight: 'bold' }}>{link.preventas_product_name || '—'}</span>
+                                        {link.quotation_name && <span style={{ color: C.gray, fontSize: '11px' }}>{link.quotation_name}{link.client ? ` · ${link.client}` : ''}</span>}
+                                        {(() => {
+                                            // Precio de venta: el guardado en el vínculo o, en los viejos, el de la línea en Odoo
+                                            const precioRaw = link.unit_price != null
+                                                ? link.unit_price
+                                                : preciosVinculos?.[`${link.quotation_id}|${link.preventas_product_id}`];
+                                            const precio = parseFloat(precioRaw || 0);
+                                            if (!(precio > 0)) {
+                                                if (link.unit_price == null && link.quotation_id && !preciosVinculos) {
+                                                    return <span style={{ color: C.gray, fontSize: '11px', flexShrink: 0 }}>⏳ precio</span>;
+                                                }
+                                                return null;
+                                            }
+                                            const margen = costoItem > 0 ? Math.round((precio - costoItem) / costoItem * 100) : null;
+                                            const margenColor = margen === null ? C.gray
+                                                : margen >= 20 ? '#2E7D32'
+                                                : margen >= 0  ? '#E65100'
+                                                : C.error;
+                                            return (
+                                                <span title="Costo de compra → precio de venta en la cotización (margen sobre el costo)" style={{ fontSize: '11px', fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums', display: 'flex', gap: '4px', alignItems: 'center', flexShrink: 0 }}>
+                                                    {costoItem > 0 && <span style={{ color: C.gray }}>${Number(costoItem).toLocaleString('es-AR')}</span>}
+                                                    {costoItem > 0 && <span style={{ color: C.gray }}>→</span>}
+                                                    <span style={{ color: C.blue, fontWeight: 'bold' }}>${Number(precio).toLocaleString('es-AR')}</span>
+                                                    {margen !== null && (
+                                                        <span style={{ color: margenColor, fontWeight: 'bold' }}>({margen >= 0 ? '+' : ''}{margen}%)</span>
+                                                    )}
+                                                </span>
+                                            );
+                                        })()}
+                                        <span style={{ color: C.text, fontFamily: 'monospace', fontWeight: 'bold', flexShrink: 0 }}>x{link.qty}</span>
+                                        <button
+                                            onClick={() => link.legacy
+                                                ? handleSavePreventaLink(item.id, null, null, 0)
+                                                : handleRemovePreventaLink(item.id, link.id)
+                                            }
+                                            style={{ background: 'none', border: 'none', color: C.gray, cursor: 'pointer', fontSize: '14px', lineHeight: 1, padding: '0 2px', flexShrink: 0 }}
+                                            title="Quitar este link"
+                                        >✕</button>
+                                    </div>
+                                ))}
+
+                                {/* Botón agregar */}
+                                {remaining > 0 && (
+                                    <button
+                                        onClick={() => handleOpenPreventaLink(item)}
+                                        style={{ alignSelf: 'flex-start', fontSize: '11px', padding: '4px 12px', borderRadius: '4px', border: 'none', backgroundColor: '#7B1FA2', color: C.white, cursor: 'pointer', fontWeight: 'bold' }}
+                                    >
+                                        {hasLinks ? `+ Agregar otra cotización (${remaining} restantes)` : '+ Vincular cotización'}
+                                    </button>
+                                )}
+                            </div>
+                        );
+                    })}
+                </div>
+            </div>
+        );
+    })();
 
     const TABS = [
         { key: 'activos',    label: `Activos (${anyFilter ? `${filteredActivos.length}/` : ''}${activos.length})`,       color: C.success },
@@ -3638,6 +3878,7 @@ export default function IngresoPreview() {
                                 <div style={{ fontSize: '40px', marginBottom: '12px' }}>🛒</div>
                                 <p style={{ fontWeight: 'bold' }}>Ningún artículo de esta factura aparece en {incluirOrdenes ? 'cotizaciones abiertas ni en órdenes sin factura' : 'cotizaciones abiertas'} de Odoo Preventas.</p>
                                 <p style={{ fontSize: '13px' }}>Se compara por código. Un nombre parecido no alcanza para proponerla.</p>
+                                {seccionVinculoManual && <div style={{ textAlign: 'left' }}>{seccionVinculoManual}</div>}
                             </div>
                         ) : (() => {
                             const totalSeparado = items.reduce((s, i) => s + (parseInt(i.preventa_qty_confirmed, 10) || 0), 0);
@@ -3723,83 +3964,13 @@ export default function IngresoPreview() {
                                                 imagenId={imagenId}
                                                 insuficiente={insuficiente}
                                                 discount={discount}
-                                                onConfirm={(qty) => handleItemUpdate(pi.ingreso_item_id, { preventa_qty_confirmed: qty })}
+                                                asignaciones={ingresoItem?.preventa_asignaciones}
+                                                onConfirm={(qty, asignaciones) => handleItemUpdate(pi.ingreso_item_id, { preventa_qty_confirmed: qty, preventa_asignaciones: asignaciones })}
                                             />
                                         );
                                     })}
 
-                                    {/* Ítems sin match automático — vinculación manual */}
-                                    {(() => {
-                                        const matchedIds = new Set(preventaItems.map(pi => pi.ingreso_item_id));
-                                        const sinMatch = items.filter(i =>
-                                            i.estado_item !== 'rejected' && !matchedIds.has(i.id)
-                                        );
-                                        if (sinMatch.length === 0) return null;
-                                        return (
-                                            <div style={{ marginTop: '12px', borderTop: `2px dashed #E1BEE7`, paddingTop: '12px' }}>
-                                                <p style={{ fontSize: '12px', color: '#7B1FA2', fontWeight: 'bold', marginBottom: '8px' }}>
-                                                    🔍 Sin match automático — podés vincularlos manualmente a {incluirOrdenes ? 'una cotización u orden' : 'una cotización'}
-                                                </p>
-                                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                                    {sinMatch.map(item => {
-                                                        // Links efectivos: array nuevo o legado de campo único
-                                                        const links = Array.isArray(item.preventa_links) && item.preventa_links.length > 0
-                                                            ? item.preventa_links
-                                                            : item.preventas_product_id
-                                                                ? [{ id: `legacy-${item.id}`, preventas_product_name: item.preventas_product_name, qty: item.preventa_qty_confirmed || 0, legacy: true }]
-                                                                : [];
-                                                        const totalLinked = links.reduce((s, l) => s + (l.qty || 0), 0);
-                                                        const remaining   = item.cantidad - totalLinked;
-                                                        const hasLinks    = links.length > 0;
-
-                                                        return (
-                                                            <div key={item.id} style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '10px 14px', backgroundColor: hasLinks ? '#F9FBE7' : C.white, border: `1px solid ${hasLinks ? '#C5E1A5' : C.border}`, borderRadius: '6px', fontSize: '13px' }}>
-                                                                {/* Fila superior: código + descripción + cantidad total */}
-                                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                                                    {item.codigo && <span style={{ fontFamily: 'monospace', fontSize: '11px', backgroundColor: '#ECEFF1', padding: '2px 6px', borderRadius: '3px', color: '#455A64' }}>{item.codigo}</span>}
-                                                                    <span style={{ flex: 1, fontWeight: 'bold', color: C.text }}>{item.descripcion}</span>
-                                                                    <span style={{ color: C.gray, fontSize: '12px', fontFamily: 'monospace' }}>x{item.cantidad}</span>
-                                                                    {hasLinks && (
-                                                                        <span style={{ fontSize: '11px', fontWeight: 'bold', color: remaining === 0 ? C.success : C.warning }}>
-                                                                            {totalLinked}/{item.cantidad} asignadas
-                                                                        </span>
-                                                                    )}
-                                                                </div>
-
-                                                                {/* Lista de links */}
-                                                                {links.map(link => (
-                                                                    <div key={link.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', backgroundColor: '#E8F5E9', border: `1px solid #A5D6A7`, borderRadius: '4px', padding: '5px 10px', fontSize: '12px' }}>
-                                                                        <span style={{ color: '#2E7D32', flexShrink: 0 }}>✅</span>
-                                                                        <span style={{ flex: 1, color: '#2E7D32', fontWeight: 'bold' }}>{link.preventas_product_name || '—'}</span>
-                                                                        {link.quotation_name && <span style={{ color: C.gray, fontSize: '11px' }}>{link.quotation_name}{link.client ? ` · ${link.client}` : ''}</span>}
-                                                                        <span style={{ color: C.text, fontFamily: 'monospace', fontWeight: 'bold', flexShrink: 0 }}>x{link.qty}</span>
-                                                                        <button
-                                                                            onClick={() => link.legacy
-                                                                                ? handleSavePreventaLink(item.id, null, null, 0)
-                                                                                : handleRemovePreventaLink(item.id, link.id)
-                                                                            }
-                                                                            style={{ background: 'none', border: 'none', color: C.gray, cursor: 'pointer', fontSize: '14px', lineHeight: 1, padding: '0 2px', flexShrink: 0 }}
-                                                                            title="Quitar este link"
-                                                                        >✕</button>
-                                                                    </div>
-                                                                ))}
-
-                                                                {/* Botón agregar */}
-                                                                {remaining > 0 && (
-                                                                    <button
-                                                                        onClick={() => handleOpenPreventaLink(item)}
-                                                                        style={{ alignSelf: 'flex-start', fontSize: '11px', padding: '4px 12px', borderRadius: '4px', border: 'none', backgroundColor: '#7B1FA2', color: C.white, cursor: 'pointer', fontWeight: 'bold' }}
-                                                                    >
-                                                                        {hasLinks ? `+ Agregar otra cotización (${remaining} restantes)` : '+ Vincular cotización'}
-                                                                    </button>
-                                                                )}
-                                                            </div>
-                                                        );
-                                                    })}
-                                                </div>
-                                            </div>
-                                        );
-                                    })()}
+                                    {seccionVinculoManual}
                                 </div>
                             );
                         })()}

@@ -11,6 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const pool = require('../config/database');
+const precompraArmado = require('./precompraArmadoService');
 const odooService = require('./odooService');
 
 const SCHEMA_032 = fs.readFileSync(
@@ -43,7 +44,8 @@ const SCHEMA_041 = fs.readFileSync(
 
 const ESTADOS = ['pendiente', 'armando', 'armado', 'controlando', 'saldado'];
 const COMPANIES = new Set(['neggo', 'preventas']);
-const SOLAPAS = new Set(['pedidos', 'esperando_pago', 'pendientes']);
+// facturados (nota 277): los que ya salieron por factura o POS, sólo para consultar su armado
+const SOLAPAS = new Set(['pedidos', 'esperando_pago', 'pendientes', 'facturados']);
 // Pedido de pendientes vivo en Odoo (cotización todavía sin confirmar ni cancelar)
 const PENDIENTES_VIVOS = ['draft', 'sent'];
 const MOTIVOS = new Set(['archivado', 'reponer', 'faltante']);
@@ -1294,6 +1296,11 @@ function condicionesListado({ solapa = 'pedidos', companies, q = '', dias = null
             AND COALESCE(e.pendientes_odoo_state, 'draft') = ANY($${params.length}::text[])`);
         return { where, params };
     }
+    if (solapa === 'facturados') {
+        // Historial: lo que se resolvió en Odoo con factura o POS. No se arma más, sólo se consulta.
+        where.push(sqlFueraPorFacturaOPos());
+        return { where, params };
+    }
     // Factura o POS en Odoo: ya no se arma/controla acá.
     where.push(`NOT ${sqlFueraPorFacturaOPos()}`);
     // Cancelada en Odoo (aunque acá haya quedado armada o controlada): no se lista
@@ -1313,12 +1320,13 @@ function condicionesListado({ solapa = 'pedidos', companies, q = '', dias = null
 function ordenListado(orden, solapa) {
     // En "Esperando pago" la fecha que manda es la del envío de la cotización
     const fecha = solapa === 'esperando_pago' ? 'x.cotizacion_enviada_at' : 'x.date_order';
-    const cola = `CASE WHEN x.estado = 'saldado' THEN 1 ELSE 0 END`;
+    // En Facturados todos están cerrados: no hay cola de controlados al final
+    const cola = solapa === 'facturados' ? '' : `CASE WHEN x.estado = 'saldado' THEN 1 ELSE 0 END, `;
     const ordenes = {
-        viejos: `${cola}, ${fecha} ASC NULLS LAST, x.id ASC`,
-        nuevos: `${cola}, ${fecha} DESC NULLS LAST, x.id DESC`,
-        monto: `${cola}, x.amount_total DESC NULLS LAST, x.id ASC`,
-        unidades: `${cola}, qty_pedida DESC, x.id ASC`,
+        viejos: `${cola}${fecha} ASC NULLS LAST, x.id ASC`,
+        nuevos: `${cola}${fecha} DESC NULLS LAST, x.id DESC`,
+        monto: `${cola}x.amount_total DESC NULLS LAST, x.id ASC`,
+        unidades: `${cola}qty_pedida DESC, x.id ASC`,
     };
     return ordenes[orden] || ordenes.viejos;
 }
@@ -1397,14 +1405,32 @@ async function listar({
         listaParams
     );
 
+    let conIngresos = rows;
+    try {
+        conIngresos = await precompraArmado.completarListado(rows);
+    } catch (err) {
+        console.warn(`⚠️ Armado: no se pudo cruzar con los ingresos de Precompra: ${err.message}`);
+    }
+
     return {
-        items: rows.map((r) => ({ ...r, tab: tabDeEstado(r.estado) })),
+        items: conIngresos.map((r) => ({ ...r, tab: tabDeEstado(r.estado) })),
         conteos,
         total: est === 'todos' ? conteos.todos : conteos[est],
         solapas,
         offset: off,
         limit: lim,
     };
+}
+
+// Nota 274: en pedidos de Preventas, qué líneas ya entraron en un ingreso asignado a la cotización.
+// Si falla, el pedido se muestra igual.
+async function conPrecompra(envio) {
+    try {
+        return await precompraArmado.completarPedido(envio);
+    } catch (err) {
+        console.warn(`⚠️ Armado: no se pudo cruzar ${envio.odoo_order_name} con los ingresos de Precompra: ${err.message}`);
+        return envio;
+    }
 }
 
 async function obtener(id, { syncOdoo = false } = {}) {
@@ -1421,7 +1447,7 @@ async function obtener(id, { syncOdoo = false } = {}) {
     );
     // Los que se trajeron antes de excluir las líneas de envío siguen en la tabla hasta el próximo sync
     const items = rows.filter((it) => !esLineaEnvio(it));
-    const base = { ...envio, items, preview: previewSaldar(items) };
+    const base = await conPrecompra({ ...envio, items, preview: previewSaldar(items) });
 
     const faltaEnvio1 = base.estado === 'armando'
         && (!base.odoo_picking_id || !odooYaConfirmada(base.odoo_state));

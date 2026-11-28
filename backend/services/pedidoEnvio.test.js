@@ -88,6 +88,14 @@ function testListado() {
     const conPagados = condicionesListado({ companies, incluirPagados: true });
     assert.ok(conPagados.where.includes('(e.cotizacion_enviada_at IS NULL OR e.pago_recibido_at IS NOT NULL)'));
 
+    // Nota 277: Facturados muestra justo lo que Pedidos esconde (factura o POS), con búsqueda
+    const facturados = condicionesListado({ companies, solapa: 'facturados', q: 'S04' });
+    assert.deepStrictEqual(facturados.params, [companies, '%S04%']);
+    assert.ok(facturados.where.some((w) => w.startsWith('(COALESCE(e.invoice_status') && w.includes('odoo_pos_count')));
+    assert.ok(!facturados.where.some((w) => w.startsWith('NOT ')));
+    assert.ok(!facturados.where.some((w) => w.includes('cotizacion_enviada_at')));
+    assert.ok(!ordenListado('nuevos', 'facturados').includes("x.estado = 'saldado'"));
+
     // Días inválidos no filtran
     assert.strictEqual(condicionesListado({ companies, dias: 'x' }).params.length, 1);
 

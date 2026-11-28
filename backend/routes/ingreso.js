@@ -11,6 +11,7 @@ const router = express.Router();
 const multer = require('multer');
 const pool = require('../config/database');
 const ingresoService = require('../services/ingresoService');
+const { normalizarAsignaciones } = require('../services/precompraArmadoService');
 const tablaMaestraService = require('../services/tablaMaestraService');
 const ingresoVinculos = require('../services/ingresoVinculosService');
 const odooService = require('../services/odooService');
@@ -413,7 +414,7 @@ router.patch('/:ingresoId/items/:itemId', authenticate, async (req, res) => {
         markup_override, discount_override,
         apply_cost, apply_price,
         checked, received_qty, pack_size,
-        supplier_product_id, preventa_qty_confirmed
+        supplier_product_id, preventa_qty_confirmed, preventa_asignaciones
     } = req.body;
 
     try {
@@ -613,6 +614,17 @@ router.patch('/:ingresoId/items/:itemId', authenticate, async (req, res) => {
             );
         }
 
+        // Nota 274: qué cotizaciones (clientes) se tildaron en la tarjeta de Preventa.
+        // No cambia la OC de Preventas: solo sirve para saber en Armado qué ya entró para cada pedido.
+        if (preventa_asignaciones !== undefined) {
+            const tope = preventa_qty_confirmed !== undefined ? preventa_qty_confirmed : null;
+            const limpias = normalizarAsignaciones(preventa_asignaciones, tope);
+            await pool.query(
+                `UPDATE ingreso_items SET preventa_asignaciones = $1::jsonb WHERE id = $2`,
+                [JSON.stringify(limpias), itemId]
+            );
+        }
+
         // Actualizar tamaño de pack (divisor de precio)
         if (pack_size !== undefined) {
             await pool.query(
@@ -774,7 +786,7 @@ router.patch('/:ingresoId/items/:itemId/preventa-link', authenticate, async (req
 // =============================================
 router.post('/:ingresoId/items/:itemId/preventa-links', authenticate, async (req, res) => {
     const { ingresoId, itemId } = req.params;
-    const { preventas_product_id, preventas_product_name, quotation_id, quotation_name, client, qty } = req.body;
+    const { preventas_product_id, preventas_product_name, quotation_id, quotation_name, client, qty, unit_price } = req.body;
 
     try {
         const { rows: [item] } = await pool.query(
@@ -809,6 +821,8 @@ router.post('/:ingresoId/items/:itemId/preventa-links', authenticate, async (req
             quotation_id:   quotation_id   || null,
             quotation_name: quotation_name || null,
             client:         client         || null,
+            // Precio de venta de la línea de la cotización (para compararlo con el costo)
+            unit_price: unit_price != null && !isNaN(parseFloat(unit_price)) ? parseFloat(unit_price) : null,
             qty: linkQty,
         };
 
@@ -1293,11 +1307,7 @@ router.post('/:ingresoId/items/:itemId/assign-supplier', authenticate, requireRo
 
     try {
         const { rows: [item] } = await pool.query(
-            `SELECT ii.odoo_product_id, opc.template_id
-             FROM ingreso_items ii
-             LEFT JOIN odoo_products_cache opc
-                    ON opc.odoo_id = ii.odoo_product_id AND opc.company = 'neggo'
-             WHERE ii.id = $1 AND ii.ingreso_id = $2`,
+            `SELECT odoo_product_id FROM ingreso_items WHERE id = $1 AND ingreso_id = $2`,
             [itemId, ingresoId]
         );
         if (!item)                 return fail(res, 'Item no encontrado', 404);
@@ -1313,78 +1323,11 @@ router.post('/:ingresoId/items/:itemId/assign-supplier', authenticate, requireRo
         );
         if (!ingreso?.supplier_id) return fail(res, 'El ingreso no tiene proveedor asignado', 400);
 
-        const { callOdoo, getCompanyIds } = require('../config/odoo');
-        const companyIds = await getCompanyIds();
-        const companyId  = companyIds.neggo;
-        if (!companyId) return fail(res, 'Company Neggo no encontrada', 503);
-
-        const ctx = { context: { allowed_company_ids: [companyId] } };
-
-        // Buscar partner en Odoo por nombre EXACTO del proveedor (sin distinguir mayúsculas).
-        // Con 'ilike' (contiene) "ZLE" encontraba primero a la clienta "Yamii GonZLEz".
-        const partners = await callOdoo('res.partner', 'search_read',
-            [[['name', '=ilike', ingreso.supplier_name.trim()]]],
-            { fields: ['id', 'name'], order: 'id asc', limit: 1, context: ctx }
-        );
-        if (!partners.length) {
-            return fail(res, `No hay un contacto llamado exactamente "${ingreso.supplier_name}" en Odoo Neggo`, 404);
-        }
-        const partnerId   = partners[0].id;
-        const partnerName = partners[0].name;
-
-        // Resolver template_id
-        let templateId = item.template_id;
-        if (!templateId) {
-            const [prod] = await callOdoo(
-                'product.product', 'read',
-                [[item.odoo_product_id], ['product_tmpl_id']],
-                ctx
-            );
-            templateId = prod?.product_tmpl_id?.[0];
-        }
-        if (!templateId) return fail(res, 'No se pudo resolver el template del producto', 500);
-
-        // Verificar si ya existe el supplierinfo para este par (template, partner)
-        const existing = await callOdoo('product.supplierinfo', 'search_read',
-            [[['product_tmpl_id', '=', templateId], ['partner_id', '=', partnerId], ['company_id', '=', companyId]]],
-            { fields: ['id'], context: ctx }
-        );
-
-        // Proveedores actuales del producto: el sync toma como principal el de menor sequence
-        const otros = await callOdoo('product.supplierinfo', 'search_read',
-            [[['product_tmpl_id', '=', templateId]]],
-            { fields: ['id', 'partner_id', 'sequence'], context: ctx.context }
-        );
-        const ownIds    = new Set(existing.map(e => e.id));
-        const ajenos    = otros.filter(o => !ownIds.has(o.id));
-        // Sequence estrictamente menor que la de los demás para quedar primero
-        const sequence  = ajenos.length ? Math.min(...ajenos.map(o => o.sequence ?? 1)) - 1 : 1;
-
-        const yaExistia = existing.length > 0;
-        if (!yaExistia) {
-            await callOdoo('product.supplierinfo', 'create',
-                [{ product_tmpl_id: templateId, partner_id: partnerId, price: 0, min_qty: 0, company_id: companyId, sequence }],
-                ctx
-            );
-        } else if (ajenos.length) {
-            await callOdoo('product.supplierinfo', 'write', [existing.map(e => e.id), { sequence }], ctx);
-        }
-        if (ajenos.length) {
-            const alternativos = [...new Set(ajenos.map(o => o.partner_id?.[1]).filter(Boolean))].join(', ');
-            console.log(`📦 Producto Odoo ${item.odoo_product_id}: "${partnerName}" pasa a principal; alternativos: ${alternativos}`);
-        }
-
-        // Actualizar vendor_name en cache local
-        await pool.query(
-            `UPDATE odoo_products_cache SET vendor_name = $1 WHERE odoo_id = $2 AND company = 'neggo'`,
-            [partnerName, item.odoo_product_id]
-        );
-
-        console.log(`✅ Proveedor "${partnerName}" asignado a producto Odoo ${item.odoo_product_id}${yaExistia ? ' (ya existía)' : ''}`);
-        return ok(res, { vendor_name: partnerName, already_existed: yaExistia });
+        const { asignarProveedorPrincipal } = require('../services/proveedorPrincipalService');
+        return ok(res, await asignarProveedorPrincipal(item.odoo_product_id, ingreso.supplier_name));
     } catch (err) {
-        console.error('❌ Error asignando proveedor:', err);
-        return fail(res, err.message, 500);
+        if (!err.statusCode) console.error('❌ Error asignando proveedor:', err);
+        return fail(res, err.message, err.statusCode || 500);
     }
 });
 
