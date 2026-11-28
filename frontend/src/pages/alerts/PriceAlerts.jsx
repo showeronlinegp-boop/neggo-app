@@ -188,6 +188,8 @@ function AlertCard({ alert, tab, tokens: t, onApprove, onDismiss }) {
     const tone  = isOoS ? 'danger' : (up ? 'danger' : 'success');
     const linked = alert.linked_products || alert.products || [];
     const hasCost = alert.old_cost != null && alert.new_cost != null;
+    // Nota 263: la lista no cambió, cambió el descuento del proveedor
+    const porDescuento = alert.alert_type === 'discount_change' && hasCost;
 
     return (
         <Card padding={false} style={{ display: 'flex', flexDirection: 'column' }}>
@@ -243,11 +245,13 @@ function AlertCard({ alert, tab, tokens: t, onApprove, onDismiss }) {
             {!isOoS && alert.old_price != null && alert.new_price != null && (
                 <div style={{ padding: '14px 16px' }}>
                     <div style={{ fontSize: t.font.size.xs, color: t.color.textMuted, marginBottom: 6, fontFamily: t.font.family }}>
-                        {hasCost ? `Tu costo (lista −${Number(alert.discount_pct)}%)` : 'Precio del proveedor'}
+                        {porDescuento
+                            ? `Cambió el descuento: costo en Odoo → lista −${Number(alert.discount_pct)}%`
+                            : hasCost ? `Tu costo (lista −${Number(alert.discount_pct)}%)` : 'Precio del proveedor'}
                     </div>
                     <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
                         <div style={{ flex: 1 }}>
-                            <div style={{ fontSize: t.font.size.xs, color: t.color.textMuted, marginBottom: 2, fontFamily: t.font.family }}>Antes</div>
+                            <div style={{ fontSize: t.font.size.xs, color: t.color.textMuted, marginBottom: 2, fontFamily: t.font.family }}>{porDescuento ? 'En Odoo' : 'Antes'}</div>
                             <div style={{ fontSize: 17, fontWeight: t.font.weight.medium, color: t.color.textMuted, textDecoration: 'line-through', ...t.numericStyle }}>
                                 {fmtAR(hasCost ? alert.old_cost : alert.old_price)}
                             </div>
@@ -264,7 +268,13 @@ function AlertCard({ alert, tab, tokens: t, onApprove, onDismiss }) {
                             </div>
                         </div>
                     </div>
-                    {hasCost && Number(alert.discount_pct) !== 0 && (
+                    {porDescuento && (
+                        <div style={{ fontSize: t.font.size.xs, color: t.color.textFaint, marginTop: 6, fontFamily: t.font.family }}>
+                            Lista del proveedor (sin cambios):{' '}
+                            <span style={t.numericStyle}>{fmtAR(alert.new_price)}</span>
+                        </div>
+                    )}
+                    {!porDescuento && hasCost && Number(alert.discount_pct) !== 0 && (
                         <div style={{ fontSize: t.font.size.xs, color: t.color.textFaint, marginTop: 6, fontFamily: t.font.family }}>
                             Lista del proveedor:{' '}
                             <span style={t.numericStyle}>{fmtAR(alert.old_price)} → {fmtAR(alert.new_price)}</span>

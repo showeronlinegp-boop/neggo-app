@@ -33,12 +33,15 @@ function conCostoPropio(row) {
     const company = alerta.company === 'preventas' ? 'preventas' : 'neggo';
     const nuevo = calculatePrices({ raw_price: alerta.new_price, source }, proveedor, regla, company);
     const factor = 1 - nuevo.discount_pct / 100;
+    // Cambio de descuento (nota 263): la lista es la misma; "antes" es el costo de Odoo
+    const costoOdoo = linked.find(l => l.current_cost != null)?.current_cost;
+    const porDescuento = alerta.alert_type === 'discount_change' && costoOdoo != null;
 
     return {
         ...alerta,
         discount_pct: nuevo.discount_pct,
-        old_cost: redondear(Number(alerta.old_price) * factor),
-        new_cost: redondear(Number(alerta.new_price) * factor),
+        old_cost: porDescuento ? redondear(Number(costoOdoo)) : redondear(Number(alerta.old_price) * factor),
+        new_cost: porDescuento ? nuevo.cost : redondear(Number(alerta.new_price) * factor),
         linked_products: linked.map(l => ({
             ...l,
             approve_cost: nuevo.cost,
