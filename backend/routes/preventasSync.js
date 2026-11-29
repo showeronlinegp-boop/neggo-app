@@ -59,6 +59,12 @@ router.post('/apply', authenticate, requireRole('admin'), async (req, res) => {
 
         const esBulk = ids.length === 0 && odoo_ids.length === 0;
 
+        // Un recálculo que corre a la vez reemplaza la tabla con lo que leyó antes y vuelve a poner
+        // lo recién aplicado (nota 278): no se aplica hasta que termine
+        if (isRecomputing()) {
+            return fail(res, 'Se está recalculando la comparación: esperá a que termine para aplicar', 409);
+        }
+
         if (esBulk) {
             // Desde la vista "Archivar" se puede archivar sin elegir proveedor (nota 185);
             // "Aplicar todo" sin proveedor sigue sin archivar (lo filtra applyChanges)
@@ -243,6 +249,8 @@ router.get('/recompute/status', authenticate, (req, res) => {
 // pantalla se entera de que terminó con GET /recompute/status.
 router.post('/recompute', authenticate, requireRole('admin'), (req, res) => {
     if (isRecomputing()) return fail(res, 'Ya hay un recomputo en progreso', 409);
+    // Mientras se aplica en bloque no se recalcula: pisaría lo aplicado (nota 278)
+    if (bulkApplyJob.running) return fail(res, 'Se están aplicando cambios en Odoo: esperá a que terminen para recalcular', 409);
     recomputeAll(pool).catch(err => {
         if (!err.message.includes('en progreso')) console.error('❌ recompute preventas-sync:', err.message);
     });

@@ -5,7 +5,7 @@
 const assert = require('assert');
 const {
     codigoEnNombre, motivoSinPrecio, motivoSinCategoria, categoriaPublicacion, claveCategoria,
-    motivoOmitir, motivoRevision, tipoRevision, motivoOdoo, motivoSinFoto, motivoBloqueo,
+    motivoOmitir, motivoRevision, tipoRevision, motivoOdoo, motivoSinFoto, motivoBloqueo, yaHechoEnOdoo,
 } = require('./preventasSyncGuards');
 
 // Fila típica de un cambio de precio correcto: todo coincide y el cambio es chico
@@ -213,4 +213,23 @@ test('archivar por falta de foto no se hace si Odoo ya tiene foto (nota 203)', (
     assert.strictEqual(motivoOdoo(fila({ estado: 'sin_foto' }), { standard_price: 1000, active: true }), null);
     assert.match(motivoOdoo(fila({ estado: 'sin_foto' }), null), /ya no existe/);
 });
+// ─── yaHechoEnOdoo (nota 278) ────────────────────────────────────────────────
+test('archivar algo que Odoo ya tiene archivado corrige la caché sin escribir en Odoo', () => {
+    for (const estado of ['inactivar', 'sin_foto', 'solo_odoo', 'fuera_preventas']) {
+        const r = yaHechoEnOdoo(fila({ estado }), { standard_price: 1000, active: false });
+        assert.deepStrictEqual(r && r.cache, { active: false });
+    }
+    assert.strictEqual(yaHechoEnOdoo(fila({ estado: 'inactivar' }), { standard_price: 1000, active: true }), null);
+});
+test('activar/publicar ya hecho en Odoo sale de la lista; a medias no', () => {
+    assert.deepStrictEqual(yaHechoEnOdoo(fila({ estado: 'activar' }), { active: true, is_published: true }).cache, { active: true, is_published: true });
+    assert.strictEqual(yaHechoEnOdoo(fila({ estado: 'activar' }), { active: true, is_published: false }), null);
+    assert.deepStrictEqual(yaHechoEnOdoo(fila({ estado: 'publicar' }), { active: true, is_published: true }).cache, { is_published: true });
+    assert.strictEqual(yaHechoEnOdoo(fila({ estado: 'publicar' }), { active: false, is_published: true }), null);
+});
+test('sin producto en Odoo o cambios de precio no se tocan', () => {
+    assert.strictEqual(yaHechoEnOdoo(fila({ estado: 'solo_odoo' }), null), null);
+    assert.strictEqual(yaHechoEnOdoo(fila(), { standard_price: 1000, active: false }), null);
+});
+
 console.log(`\n✅ ${pasaron} tests OK`);
