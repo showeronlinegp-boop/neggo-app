@@ -156,6 +156,9 @@ router.get('/', authenticate, async (req, res) => {
                 s.default_discount,
                 s.markup_neggo,
                 s.markup_preventas,
+                -- Web del proveedor (nota 281): si no hay link al producto se abre el sitio
+                NULLIF(BTRIM(s.website_url), '') AS supplier_website,
+                (NULLIF(BTRIM(COALESCE(s.scrape_config->>'password', '')), '') IS NOT NULL) AS supplier_pide_clave,
                 -- Regla de categoría (pisa descuento y markup, igual que al aprobar)
                 scr.discount_override,
                 scr.markup_neggo_override,

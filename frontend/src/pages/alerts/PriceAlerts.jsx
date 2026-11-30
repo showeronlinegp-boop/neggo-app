@@ -11,6 +11,7 @@ import Modal from '../../components/common/Modal';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import ProductThumb from '../../components/common/ProductThumb';
 import * as Icon from '../../components/common/icons';
+import { linkDelProducto } from '../reposicion/pedidoDestino';
 
 const TABS = [
     { value: 'pending',   label: 'Pendientes' },
@@ -190,6 +191,16 @@ function AlertCard({ alert, tab, tokens: t, onApprove, onDismiss }) {
     const hasCost = alert.old_cost != null && alert.new_cost != null;
     // Nota 263: la lista no cambió, cambió el descuento del proveedor
     const porDescuento = alert.alert_type === 'discount_change' && hasCost;
+    // Link al producto en la web del proveedor (nota 281), mismo criterio que Armar pedido
+    const link = linkDelProducto(
+        { url: alert.product_url },
+        { tipo: alert.supplier_pide_clave ? 'clave' : 'abierta', sitio: alert.supplier_website },
+        alert.supplier_name,
+    );
+    // La ayuda de Armar pedido habla de «Vínculos»; acá el link sale de la oferta misma
+    const web = link && !link.alProducto
+        ? { ...link, ayuda: 'No tenemos el link a este producto: se abre la web general del proveedor.' }
+        : link;
 
     return (
         <Card padding={false} style={{ display: 'flex', flexDirection: 'column' }}>
@@ -223,6 +234,15 @@ function AlertCard({ alert, tab, tokens: t, onApprove, onDismiss }) {
                                 <span style={{ fontSize: t.font.size.xs, color: t.color.textFaint, fontFamily: t.font.mono }}>
                                     {alert.supplier_sku}
                                 </span>
+                            </>
+                        )}
+                        {web && (
+                            <>
+                                <span style={{ fontSize: t.font.size.xs, color: t.color.textFaint }}>·</span>
+                                <a href={web.href} target="_blank" rel="noreferrer" title={web.ayuda}
+                                    style={{ fontSize: t.font.size.xs, color: web.alProducto ? t.color.primary : t.color.textMuted, fontFamily: t.font.family, whiteSpace: 'nowrap' }}>
+                                    {web.texto}
+                                </a>
                             </>
                         )}
                     </div>
