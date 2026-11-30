@@ -16,6 +16,16 @@ const { evaluarPack } = require('../services/packAlerta');
 
 const redondear = (n) => Math.round(n * 100) / 100;
 
+// Foto de Odoo de cada producto vinculado (nota 289). odoo_templates trae
+// { "<empresa>:<odoo_id>": template_id } de la caché; sin foto en Odoo no hay URL.
+function conFotoOdoo(linked, odooTemplates) {
+    const templates = odooTemplates || {};
+    return linked.map(l => {
+        const templateId = templates[`${l.company}:${l.odoo_id}`];
+        return { ...l, image_url: templateId ? `/api/products/odoo-image/${l.company}/${templateId}` : null };
+    });
+}
+
 // Agrega a la alerta el costo propio (lista del proveedor menos descuento, nota 215) y,
 // para cada producto de Odoo vinculado, el costo y la venta que escribiría "Aprobar".
 // Si en Odoo se vende fraccionado lo que el proveedor vende en caja, esos precios van
@@ -24,9 +34,9 @@ function conCostoPropio(row) {
     const {
         source, default_discount, markup_neggo, markup_preventas,
         discount_override, markup_neggo_override, markup_preventas_override,
-        linked_odoo_products, pack_cantidad, pack_origen, ...alerta
+        linked_odoo_products, pack_cantidad, pack_origen, odoo_templates, ...alerta
     } = row;
-    const linked = Array.isArray(linked_odoo_products) ? linked_odoo_products : [];
+    const linked = conFotoOdoo(Array.isArray(linked_odoo_products) ? linked_odoo_products : [], odoo_templates);
     if (alerta.old_price == null || alerta.new_price == null) {
         return { ...alerta, linked_products: linked };
     }
@@ -174,7 +184,18 @@ router.get('/', authenticate, async (req, res) => {
                 -- Regla de categoría (pisa descuento y markup, igual que al aprobar)
                 scr.discount_override,
                 scr.markup_neggo_override,
-                scr.markup_preventas_override
+                scr.markup_preventas_override,
+                -- Template de Odoo de cada vinculado, para mostrar su foto (nota 289)
+                (SELECT jsonb_object_agg(opc.company || ':' || opc.odoo_id, opc.template_id)
+                   FROM jsonb_array_elements(
+                            CASE WHEN jsonb_typeof(pa.linked_odoo_products) = 'array'
+                                 THEN pa.linked_odoo_products ELSE '[]'::jsonb END) l
+                   JOIN odoo_products_cache opc
+                     ON opc.company = l->>'company'
+                    AND opc.odoo_id = CASE WHEN l->>'odoo_id' ~ '^[0-9]+$' THEN (l->>'odoo_id')::int END
+                  WHERE opc.template_id IS NOT NULL
+                    AND opc.has_image IS NOT FALSE
+                ) AS odoo_templates
              FROM price_alerts pa
              JOIN supplier_products sp ON pa.supplier_product_id = sp.id
              JOIN suppliers s ON sp.supplier_id = s.id

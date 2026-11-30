@@ -10,7 +10,8 @@ import Button from '../../components/common/Button';
 import Input from '../../components/common/Input';
 import Modal from '../../components/common/Modal';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
-import ProductThumb from '../../components/common/ProductThumb';
+import FotoAmpliada from '../../components/common/FotoAmpliada';
+import { FotoBoton } from '../products/VincularTablaMaestra';
 import * as Icon from '../../components/common/icons';
 import { linkDelProducto } from '../reposicion/pedidoDestino';
 
@@ -307,6 +308,8 @@ function AlertCard({ alert, tab, tokens: t, selected, onToggle, onApprove, onDis
         : link;
     // Pack dudoso (nota 283): no se sabe si Odoo vende por unidad; el backend no deja aprobar
     const dudosa = esDudosa(alert);
+    // Foto en grande: la del proveedor (cabecera) o la de Odoo de un vinculado (nota 289)
+    const [foto, setFoto] = useState(null);
 
     return (
         <Card padding={false} style={{
@@ -329,10 +332,16 @@ function AlertCard({ alert, tab, tokens: t, selected, onToggle, onApprove, onDis
                         style={{ width: 16, height: 16, flexShrink: 0, accentColor: t.color.primary, cursor: dudosa ? 'not-allowed' : 'pointer' }}
                     />
                 )}
-                <ProductThumb
+                <FotoBoton
+                    tokens={t}
                     imageUrl={alert.image_url}
-                    emoji={alert.product_name?.[0]}
+                    nombre={alert.product_name}
                     size={42}
+                    onAbrir={() => setFoto({
+                        imageUrl: alert.image_url,
+                        nombre: alert.product_name,
+                        detalle: ['Foto del proveedor', alert.supplier_name, alert.supplier_sku].filter(Boolean).join(' · '),
+                    })}
                 />
                 <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{
@@ -448,6 +457,17 @@ function AlertCard({ alert, tab, tokens: t, selected, onToggle, onApprove, onDis
                             >
                                 {l.company}
                             </Badge>
+                            <FotoBoton
+                                tokens={t}
+                                imageUrl={l.image_url}
+                                nombre={l.name || l.odoo_product_name}
+                                size={36}
+                                onAbrir={() => setFoto({
+                                    imageUrl: l.image_url,
+                                    nombre: l.name || l.odoo_product_name,
+                                    detalle: `Foto de Odoo · ${l.company === 'neggo' ? 'Neggo' : 'Preventas'}`,
+                                })}
+                            />
                             <div style={{ flex: 1, minWidth: 0 }}>
                                 <div style={{ fontSize: t.font.size.sm, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: t.color.text, fontFamily: t.font.family }}>
                                     {l.name || l.odoo_product_name}
@@ -520,6 +540,13 @@ function AlertCard({ alert, tab, tokens: t, selected, onToggle, onApprove, onDis
                     </>
                 )}
             </div>
+
+            <FotoAmpliada
+                imageUrl={foto?.imageUrl}
+                nombre={foto?.nombre}
+                detalle={foto?.detalle}
+                onClose={() => setFoto(null)}
+            />
         </Card>
     );
 }
