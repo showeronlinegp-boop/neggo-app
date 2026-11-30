@@ -6,7 +6,8 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { leerLista, claveNombre } = require('./listaExcel');
+const { claveNombre } = require('./listaExcel');
+const { esPdf, leerListaArchivo } = require('./listaPdf');
 const { storageRoot } = require('./fotoStorage');
 
 // scraper_key de los proveedores cuya fuente es una lista en Excel
@@ -38,28 +39,49 @@ function rutaListaVigente(supplier) {
     return ruta.startsWith(base + path.sep) ? ruta : null;
 }
 
-/** Guarda una lista subida como pendiente de confirmar (pisa la pendiente anterior) */
+// La lista puede venir en Excel o en PDF (nota 288): el archivo conserva su extensión
+const EXTENSIONES = ['xlsx', 'pdf'];
+const extension = buffer => (esPdf(buffer) ? 'pdf' : 'xlsx');
+
+/** Ruta de la pendiente que exista (cualquiera de los formatos), o null */
+async function rutaPendiente(supplierId) {
+    for (const ext of EXTENSIONES) {
+        const ruta = path.join(carpetaListas(supplierId), `pendiente.${ext}`);
+        try {
+            await fs.promises.access(ruta);
+            return ruta;
+        } catch (_) { /* no existe */ }
+    }
+    return null;
+}
+
+/** Guarda una lista subida como pendiente de confirmar (pisa la pendiente anterior, de cualquier formato) */
 async function guardarPendiente(supplierId, buffer) {
     const dir = carpetaListas(supplierId);
     await fs.promises.mkdir(dir, { recursive: true });
-    const ruta = path.join(dir, 'pendiente.xlsx');
+    for (const ext of EXTENSIONES) {
+        await fs.promises.rm(path.join(dir, `pendiente.${ext}`), { force: true });
+    }
+    const ruta = path.join(dir, `pendiente.${extension(buffer)}`);
     await fs.promises.writeFile(ruta, buffer);
     return ruta;
 }
 
 /** Pasa la pendiente a vigente con nombre fechado. Devuelve la ruta relativa a storage */
 async function confirmarPendiente(supplierId) {
-    const dir = carpetaListas(supplierId);
-    const pendiente = path.join(dir, 'pendiente.xlsx');
+    const pendiente = await rutaPendiente(supplierId);
+    if (!pendiente) throw Object.assign(new Error('No hay una lista para confirmar: subila de nuevo'), { statusCode: 400 });
     const sello = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
-    const destino = path.join(dir, `lista-${sello}.xlsx`);
+    const destino = path.join(carpetaListas(supplierId), `lista-${sello}${path.extname(pendiente)}`);
     await fs.promises.rename(pendiente, destino);
     return path.relative(storageRoot(), destino).split(path.sep).join('/');
 }
 
 async function leerPendiente(supplierId) {
+    const ruta = await rutaPendiente(supplierId);
+    if (!ruta) return null;
     try {
-        return await fs.promises.readFile(path.join(carpetaListas(supplierId), 'pendiente.xlsx'));
+        return await fs.promises.readFile(ruta);
     } catch (err) {
         if (err.code === 'ENOENT') return null;
         throw err;
@@ -166,11 +188,11 @@ function resumir(resueltas, existentes, salteadas = []) {
 
 /** Lee una lista y la compara con lo cargado, sin escribir nada */
 async function previsualizar(db, supplier, buffer) {
-    const { hoja, filas, salteadas } = leerLista(buffer, { conFotos: true });
+    const { hoja, filas, salteadas } = await leerListaArchivo(buffer, { conFotos: true });
     if (filas.length === 0) throw new Error('La lista no tiene productos con nombre y precio');
     const existentes = await cargarExistentes(db, supplier.id);
     const resueltas = resolverFilas(filas, existentes, supplier.prefix);
-    return { hoja, ...resumir(resueltas, existentes, salteadas) };
+    return { hoja, formato: extension(buffer), ...resumir(resueltas, existentes, salteadas) };
 }
 
 // =============================================

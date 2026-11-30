@@ -662,8 +662,9 @@ const uploadLista = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 40 * 1024 * 1024 },
     fileFilter: (req, file, cb) => {
-        const ok = /\.xlsx$/i.test(file.originalname || '');
-        cb(ok ? null : Object.assign(new Error('Subí la lista en Excel (.xlsx)'), { statusCode: 400 }), ok);
+        // Excel o PDF (nota 288: Pan Lin a veces la manda impresa a PDF)
+        const ok = /\.(xlsx|pdf)$/i.test(file.originalname || '');
+        cb(ok ? null : Object.assign(new Error('Subí la lista en Excel (.xlsx) o PDF'), { statusCode: 400 }), ok);
     },
 });
 

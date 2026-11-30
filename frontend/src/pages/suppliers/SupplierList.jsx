@@ -763,7 +763,7 @@ function SupplierForm({ supplier, tokens: t, onSave, onListaCargada }) {
                         </FormField>
                     ) : (
                         <span style={hint}>
-                            Para proveedores sin web que mandan una lista en Excel cada tanto.
+                            Para proveedores sin web que mandan una lista en Excel o PDF cada tanto.
                             Guardá el cambio y después subí la lista desde acá: cada carga funciona como un scrapeo
                             y vale hasta que subas la próxima.
                         </span>
