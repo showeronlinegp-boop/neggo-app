@@ -247,9 +247,27 @@ function motivoOdoo(prod, odoo) {
     return null;
 }
 
+/**
+ * La acción ya está hecha en Odoo (nota 278): la fila quedó vieja, por ejemplo porque un recálculo
+ * que corría al mismo tiempo que el Aplicar la volvió a poner. No hay nada que escribir en Odoo:
+ * se corrige la caché y la fila sale de la lista. Devuelve { motivo, cache } o null.
+ * cache: columnas de odoo_products_cache a corregir.
+ */
+function yaHechoEnOdoo(prod, odoo) {
+    if (!odoo) return null;
+    if (ESTADOS_ARCHIVAN.includes(prod.estado) && odoo.active === false) {
+        return { motivo: 'Ya estaba archivado en Odoo', cache: { active: false } };
+    }
+    if (odoo.active === true && odoo.is_published === true) {
+        if (prod.estado === 'activar') return { motivo: 'Ya estaba activo y publicado en Odoo', cache: { active: true, is_published: true } };
+        if (prod.estado === 'publicar') return { motivo: 'Ya estaba publicado en la web', cache: { is_published: true } };
+    }
+    return null;
+}
+
 module.exports = {
     codigoEnNombre, motivoSinPrecio, motivoSinCategoria, motivoSinFoto, motivoBloqueo, categoriaPublicacion, claveCategoria,
-    motivoOmitir, motivoRevision, motivoRevisionVinculo, motivoRevisionCosto, tipoRevision, motivoOdoo,
+    motivoOmitir, motivoRevision, motivoRevisionVinculo, motivoRevisionCosto, tipoRevision, motivoOdoo, yaHechoEnOdoo,
     UMBRAL_REVISION_PCT, FUZZY_MIN_AUTOMATICO, ESTADOS_ODOO, ESTADOS_PUBLICAN, ESTADOS_ARCHIVAN,
     SIN_CATEGORIA, CATEGORIA_PROVEEDOR_SQL, FOTO_PROVEEDOR_SQL, SIN_FOTO_DISPONIBLE_SQL, neggoFotoSubq,
 };

@@ -206,6 +206,8 @@ const resumenApply = r => [
     `${r.ok} ok`,
     r.error > 0 ? `${r.error} errores` : null,
     r.omitidos > 0 ? `${r.omitidos} omitidos (revisalos uno por uno)` : null,
+    // Ya estaban hechos en Odoo: se corrigieron acá y salen de la lista (nota 278)
+    r.ya_estaban > 0 ? `${r.ya_estaban} ya estaban hechos en Odoo (salen de la lista)` : null,
     sinCategoriaWeb(r) > 0 ? `${sinCategoriaWeb(r)} publicados sin categoría web (no existe en Odoo)` : null,
 ].filter(Boolean).join(', ');
 const sinCategoriaWeb = r => (r.detalles || []).filter(d => d.aviso).length;
@@ -566,7 +568,9 @@ export default function PreventasSyncPage() {
             const r = res.data;
             // Un solo producto omitido: mostrar el motivo concreto
             const unicoOmitido = keys.length === 1 && r.omitidos === 1 ? r.detalles.find(d => d.resultado === 'omitido') : null;
+            const unicoYaEstaba = keys.length === 1 && r.ya_estaban === 1 ? r.detalles.find(d => d.resultado === 'ya_estaba') : null;
             if (unicoOmitido) showToast(`No se aplicó: ${unicoOmitido.motivo}`, 'warning');
+            else if (unicoYaEstaba) showToast(`${unicoYaEstaba.motivo}: se sacó de la lista`, 'success');
             else showToast(`Aplicado: ${resumenApply(r)}`, r.error > 0 || r.omitidos > 0 ? 'warning' : 'success');
             fetchData(page); setSelected(new Map());
         }
@@ -659,6 +663,9 @@ export default function PreventasSyncPage() {
         if (res.success) { setBgRecomputing(true); wasRunningRef.current = true; setSelected(new Map()); showToast('Recalculando la comparación… tarda un par de minutos, te avisamos cuando termine', 'info'); }
         else showToast(res.error || 'Error al recomputar', 'error');
     }
+
+    // Mientras se recalcula no se aplica: el recálculo pisaría lo aplicado (nota 278)
+    const aplicarTrabado = applying || recomputing || bgRecomputing;
 
     // ─── Cuántos cambios se aplicarían en bloque en la vista actual ───────────
     const estadosVista = filtro.estado ? [filtro.estado] : filtro.grupo ? GRUPO_ESTADOS[filtro.grupo] : ACCIONABLES;
@@ -775,11 +782,11 @@ export default function PreventasSyncPage() {
                     // Vínculo dudoso: se elige acá mismo si es el mismo producto o si va como artículo nuevo
                     accion = (
                         <div style={{ display: 'flex', gap: t.space[2] }}>
-                            <Button size="sm" variant="secondary" disabled={applying} title={`Es el mismo producto: ${label.toLowerCase()}`}
+                            <Button size="sm" variant="secondary" disabled={aplicarTrabado} title={`Es el mismo producto: ${label.toLowerCase()}`}
                                 onClick={e => { e.stopPropagation(); handleApply([rowKey(row)], true); }}>
                                 Es este
                             </Button>
-                            <Button size="sm" variant="ghost" disabled={applying} title="No es el mismo producto: no se vuelve a proponer y pasa a Crear en Odoo"
+                            <Button size="sm" variant="ghost" disabled={aplicarTrabado} title="No es el mismo producto: no se vuelve a proponer y pasa a Crear en Odoo"
                                 onClick={e => { e.stopPropagation(); handleNoEsEste(row); }}>
                                 No es este
                             </Button>
@@ -788,13 +795,13 @@ export default function PreventasSyncPage() {
                 } else if (label && row.revision_motivo) {
                     // Se confirma acá mismo, sin abrir el detalle: el motivo queda a la vista abajo
                     accion = (
-                        <Button size="sm" variant="secondary" disabled={applying} title={`${row.revision_motivo}. Tocá para aplicarlo igual.`}
+                        <Button size="sm" variant="secondary" disabled={aplicarTrabado} title={`${row.revision_motivo}. Tocá para aplicarlo igual.`}
                             onClick={e => { e.stopPropagation(); handleApply([rowKey(row)], true); }}>
                             Confirmar
                         </Button>
                     );
                 } else if (label) {
-                    accion = <Button size="sm" variant="accent" disabled={applying} onClick={e => { e.stopPropagation(); handleApply([rowKey(row)]); }}>{label}</Button>;
+                    accion = <Button size="sm" variant="accent" disabled={aplicarTrabado} onClick={e => { e.stopPropagation(); handleApply([rowKey(row)]); }}>{label}</Button>;
                 }
                 return (
                     <div style={{ minWidth: 220, maxWidth: 300 }}>
@@ -839,7 +846,7 @@ export default function PreventasSyncPage() {
                 </div>
                 <div style={{ display: 'flex', gap: t.space[2], flexWrap: 'wrap' }}>
                     <Button variant="ghost" size="sm" leftIcon={<Icon.Refresh size={13} />} disabled={loading} onClick={() => fetchData()}>Actualizar</Button>
-                    <Button variant="ghost" size="sm" disabled={calculando} onClick={handleRecompute} title="Vuelve a comparar todos los productos de los proveedores con Odoo">
+                    <Button variant="ghost" size="sm" disabled={calculando || bgApplying} onClick={handleRecompute} title="Vuelve a comparar todos los productos de los proveedores con Odoo">
                         {calculando ? 'Calculando…' : 'Recalcular comparación'}
                     </Button>
                 </div>
@@ -934,12 +941,12 @@ export default function PreventasSyncPage() {
                         {selected.size > 0 ? (
                             <>
                                 <button type="button" onClick={() => setSelected(new Map())} style={{ ...pillStyle(false), border: 'none', background: 'transparent' }}>Limpiar selección</button>
-                                <Button variant="primary" disabled={applying} onClick={() => abrirConfirmar('seleccion')}>
+                                <Button variant="primary" disabled={aplicarTrabado} onClick={() => abrirConfirmar('seleccion')}>
                                     {applying ? 'Aplicando…' : `Aplicar ${fmtN(selected.size)} seleccionados`}
                                 </Button>
                             </>
                         ) : enBloque > 0 ? (
-                            <Button variant="accent" disabled={applying || bgApplying} onClick={() => abrirConfirmar('bloque')}>
+                            <Button variant="accent" disabled={aplicarTrabado || bgApplying} onClick={() => abrirConfirmar('bloque')}>
                                 {applying ? 'Aplicando…' : `Aplicar los ${fmtN(enBloque)} cambios`}
                             </Button>
                         ) : null}
@@ -1175,13 +1182,13 @@ export default function PreventasSyncPage() {
                         {detail.supplier_product_id && detail.odoo_product_id && (
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: t.space[4], fontSize: t.font.size.sm, color: t.color.textMuted, fontFamily: t.font.family }}>
                                 <span>¿No es el mismo producto? Se deja de vincular, no se vuelve a proponer y pasa a "Crear en Odoo" como artículo nuevo.</span>
-                                <Button variant="secondary" disabled={applying} onClick={() => handleNoEsEste(detail, { desdeDetalle: true })}>No es este</Button>
+                                <Button variant="secondary" disabled={aplicarTrabado} onClick={() => handleNoEsEste(detail, { desdeDetalle: true })}>No es este</Button>
                             </div>
                         )}
 
                         {ACCION_LABEL[detail.estado] && !detail.bloqueo_motivo && (
                             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                                <Button variant="primary" disabled={applying} onClick={() => { handleApply([rowKey(detail)], !!detail.revision_motivo); setDetail(null); }}>
+                                <Button variant="primary" disabled={aplicarTrabado} onClick={() => { handleApply([rowKey(detail)], !!detail.revision_motivo); setDetail(null); }}>
                                     {applying ? 'Aplicando…' : detail.revision_tipo === 'vinculo' ? `Es este: ${ACCION_LABEL[detail.estado].toLowerCase()}` : detail.revision_motivo ? `Confirmar: ${ACCION_LABEL[detail.estado]}` : ACCION_LABEL[detail.estado]}
                                 </Button>
                             </div>
