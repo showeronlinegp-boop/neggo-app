@@ -71,9 +71,11 @@ export default function PriceAlerts() {
         });
     }
 
-    const todasElegidas = data.length > 0 && data.every(a => seleccion.has(a.id));
+    // Las de pack dudoso no se pueden aprobar (nota 283): no entran en "todas"
+    const aprobables = data.filter(a => !esDudosa(a));
+    const todasElegidas = aprobables.length > 0 && aprobables.every(a => seleccion.has(a.id));
     function toggleTodas() {
-        setSeleccion(todasElegidas ? new Set() : new Set(data.map(a => a.id)));
+        setSeleccion(todasElegidas ? new Set() : new Set(aprobables.map(a => a.id)));
     }
 
     // Aprueba de a una (cada aprobación escribe en Odoo); sigue aunque alguna falle
@@ -288,6 +290,8 @@ function AlertCard({ alert, tab, tokens: t, selected, onToggle, onApprove, onDis
     const tone  = isOoS ? 'danger' : (up ? 'danger' : 'success');
     const linked = alert.linked_products || alert.products || [];
     const hasCost = alert.old_cost != null && alert.new_cost != null;
+    // Pack dudoso (nota 283): no se sabe si Odoo vende por unidad; el backend no deja aprobar
+    const dudosa = esDudosa(alert);
 
     return (
         <Card padding={false} style={{
@@ -304,8 +308,10 @@ function AlertCard({ alert, tab, tokens: t, selected, onToggle, onApprove, onDis
                 {tab === 'pending' && onToggle && (
                     <input
                         type="checkbox" checked={!!selected} onChange={onToggle}
+                        disabled={dudosa && !selected}
+                        title={dudosa ? 'Revisá el pack del vínculo antes de aprobar' : undefined}
                         aria-label={`Elegir ${alert.product_name || 'alerta'}`}
-                        style={{ width: 16, height: 16, flexShrink: 0, accentColor: t.color.primary, cursor: 'pointer' }}
+                        style={{ width: 16, height: 16, flexShrink: 0, accentColor: t.color.primary, cursor: dudosa ? 'not-allowed' : 'pointer' }}
                     />
                 )}
                 <ProductThumb
@@ -410,9 +416,12 @@ function AlertCard({ alert, tab, tokens: t, selected, onToggle, onApprove, onDis
                             >
                                 {l.company}
                             </Badge>
-                            <span style={{ flex: 1, fontSize: t.font.size.sm, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: t.color.text, fontFamily: t.font.family }}>
-                                {l.name || l.odoo_product_name}
-                            </span>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                                <div style={{ fontSize: t.font.size.sm, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: t.color.text, fontFamily: t.font.family }}>
+                                    {l.name || l.odoo_product_name}
+                                </div>
+                                {tab === 'pending' && <PackLinea pack={l.pack} tokens={t} />}
+                            </div>
                             {tab === 'pending' && l.approve_cost != null ? (
                                 <span style={{ fontSize: t.font.size.xs, color: t.color.textMuted, textAlign: 'right', lineHeight: 1.5, ...t.numericStyle }}>
                                     {l.current_cost != null && <>costo {fmtAR(l.current_cost)} → </>}
@@ -470,6 +479,8 @@ function AlertCard({ alert, tab, tokens: t, selected, onToggle, onApprove, onDis
                             size="sm" variant="primary"
                             leftIcon={<Icon.Check size={13} />}
                             onClick={onApprove}
+                            disabled={dudosa}
+                            title={dudosa ? 'Revisá el pack del vínculo antes de aprobar' : undefined}
                             style={{ flex: 2 }}
                         >
                             Aprobar y actualizar Odoo
@@ -479,6 +490,41 @@ function AlertCard({ alert, tab, tokens: t, selected, onToggle, onApprove, onDis
             </div>
         </Card>
     );
+}
+
+// ─── ¿Vendemos fraccionado? (nota 283) ───────────────────────────────────────────
+
+function esDudosa(alert) {
+    return (alert.linked_products || []).some(l => l.pack?.estado === 'dudoso');
+}
+
+// Debajo del producto de Odoo: si la caja del proveedor se vende por unidad, la misma caja o no se sabe
+function PackLinea({ pack, tokens: t }) {
+    if (!pack) return null;
+    const base = { fontSize: t.font.size.xs, fontFamily: t.font.family, marginTop: 2, lineHeight: 1.4 };
+    if (pack.estado === 'fraccionado') {
+        return (
+            <div style={{ ...base, color: t.color.primary, fontWeight: t.font.weight.semibold }}>
+                Fraccionado: caja de {pack.cantidad} → vendemos por unidad
+            </div>
+        );
+    }
+    if (pack.estado === 'dudoso') {
+        return (
+            <div style={{ ...base, color: t.color.danger }}>
+                ¿Fraccionado? {pack.por_nombre ? `La oferta dice x${pack.por_nombre}` : 'La oferta no dice el pack'}
+                {pack.ratio ? ` y el costo de Odoo da ${String(pack.ratio).replace('.', ',')} unidades` : ''}. Revisá el vínculo.
+            </div>
+        );
+    }
+    if (pack.por_nombre) {
+        return (
+            <div style={{ ...base, color: t.color.textMuted }}>
+                No fraccionado: vendemos la misma caja (x{pack.por_nombre})
+            </div>
+        );
+    }
+    return null;
 }
 
 // ─── Empty state ─────────────────────────────────────────────────────────────────
