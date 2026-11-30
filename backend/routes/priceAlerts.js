@@ -229,6 +229,41 @@ router.put('/:id/approve', authenticate, requireRole('admin'), async (req, res) 
 });
 
 // =============================================
+// PUT /api/alerts/:id/pack
+// Cargar a mano cuántas unidades de Odoo trae la oferta de la alerta (nota 284).
+// Queda en supplier_products con pack_origen 'manual': manda sobre lo que se deduce del
+// nombre y el costo, y la tabla maestra no lo vuelve a pisar.
+// Body: { cantidad: entero >= 1 }  (1 = se vende igual que la lista del proveedor)
+// =============================================
+
+router.put('/:id/pack', authenticate, requireRole('admin'), async (req, res) => {
+    const alertId = parseInt(req.params.id, 10);
+    const cantidad = Number(req.body?.cantidad);
+
+    if (isNaN(alertId)) return fail(res, 'ID de alerta inválido', 400);
+    if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > 10000) {
+        return fail(res, 'La cantidad tiene que ser un número entero entre 1 y 10000', 400);
+    }
+
+    try {
+        const { rows } = await pool.query(
+            `UPDATE supplier_products sp
+                SET pack_cantidad = $1, pack_origen = 'manual'
+               FROM price_alerts pa
+              WHERE pa.id = $2 AND pa.supplier_product_id = sp.id
+          RETURNING sp.id, sp.name, sp.pack_cantidad, sp.pack_origen`,
+            [cantidad, alertId]
+        );
+        if (!rows.length) return fail(res, 'Alerta no encontrada', 404);
+        console.log(`📦 Pack de "${rows[0].name}" (oferta ${rows[0].id}) cargado a mano: ${cantidad} — alerta ${alertId}, usuario ${req.user.id}`);
+        return ok(res, rows[0]);
+    } catch (err) {
+        console.error(`❌ Error al cargar el pack de la alerta ${alertId}:`, err.message);
+        return fail(res, 'Error al guardar el pack', 500);
+    }
+});
+
+// =============================================
 // PUT /api/alerts/:id/dismiss
 // Descartar alerta — solo admin
 // Body opcional: { note: string }

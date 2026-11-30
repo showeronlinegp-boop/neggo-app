@@ -7,6 +7,7 @@ import Tabs from '../../components/common/Tabs';
 import Card from '../../components/common/Card';
 import Badge from '../../components/common/Badge';
 import Button from '../../components/common/Button';
+import Input from '../../components/common/Input';
 import Modal from '../../components/common/Modal';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import ProductThumb from '../../components/common/ProductThumb';
@@ -180,6 +181,7 @@ export default function PriceAlerts() {
                                 onToggle={() => toggleSeleccion(alert.id)}
                                 onApprove={() => setConfirmApprove(alert)}
                                 onDismiss={() => { setDismissModal(alert); setDismissNote(''); }}
+                                onPackGuardado={fetchData}
                             />
                         ))}
                     </div>
@@ -283,7 +285,7 @@ export default function PriceAlerts() {
 }
 
 // ─── Card de alerta ─────────────────────────────────────────────────────────────
-function AlertCard({ alert, tab, tokens: t, selected, onToggle, onApprove, onDismiss }) {
+function AlertCard({ alert, tab, tokens: t, selected, onToggle, onApprove, onDismiss, onPackGuardado }) {
     const isOoS = alert.alert_type === 'out_of_stock' || alert.type === 'out_of_stock';
     const pct   = Number(alert.pct_change ?? alert.price_change_pct ?? 0);
     const up    = pct > 0;
@@ -420,7 +422,7 @@ function AlertCard({ alert, tab, tokens: t, selected, onToggle, onApprove, onDis
                                 <div style={{ fontSize: t.font.size.sm, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: t.color.text, fontFamily: t.font.family }}>
                                     {l.name || l.odoo_product_name}
                                 </div>
-                                {tab === 'pending' && <PackLinea pack={l.pack} tokens={t} />}
+                                {tab === 'pending' && <PackLinea pack={l.pack} alertId={alert.id} onGuardado={onPackGuardado} tokens={t} />}
                             </div>
                             {tab === 'pending' && l.approve_cost != null ? (
                                 <span style={{ fontSize: t.font.size.xs, color: t.color.textMuted, textAlign: 'right', lineHeight: 1.5, ...t.numericStyle }}>
@@ -498,33 +500,116 @@ function esDudosa(alert) {
     return (alert.linked_products || []).some(l => l.pack?.estado === 'dudoso');
 }
 
-// Debajo del producto de Odoo: si la caja del proveedor se vende por unidad, la misma caja o no se sabe
-function PackLinea({ pack, tokens: t }) {
+// Debajo del producto de Odoo: si la caja del proveedor se vende por unidad, la misma caja o no se sabe.
+// "Cambiar" / "Cargar el pack" deja corregirlo a mano (nota 284).
+function PackLinea({ pack, alertId, onGuardado, tokens: t }) {
+    const [editando, setEditando] = useState(false);
     if (!pack) return null;
     const base = { fontSize: t.font.size.xs, fontFamily: t.font.family, marginTop: 2, lineHeight: 1.4 };
+    const link = {
+        background: 'none', border: 'none', padding: 0, marginLeft: 6, cursor: 'pointer',
+        color: t.color.primary, fontSize: t.font.size.xs, fontFamily: t.font.family,
+        fontWeight: t.font.weight.semibold, textDecoration: 'underline',
+    };
+    const boton = (texto) => !editando && (
+        <button type="button" style={link} onClick={() => setEditando(true)}>{texto}</button>
+    );
+    const editor = editando && (
+        <PackEditor pack={pack} alertId={alertId} tokens={t}
+            onCancelar={() => setEditando(false)}
+            onGuardado={() => { setEditando(false); onGuardado?.(); }} />
+    );
+
+    let linea;
     if (pack.estado === 'fraccionado') {
-        return (
+        linea = (
             <div style={{ ...base, color: t.color.primary, fontWeight: t.font.weight.semibold }}>
-                Fraccionado: caja de {pack.cantidad} → vendemos por unidad
+                Fraccionado: caja de {pack.cantidad} → vendemos por unidad{boton('Cambiar')}
             </div>
         );
-    }
-    if (pack.estado === 'dudoso') {
-        return (
+    } else if (pack.estado === 'dudoso') {
+        linea = (
             <div style={{ ...base, color: t.color.danger }}>
                 ¿Fraccionado? {pack.por_nombre ? `La oferta dice x${pack.por_nombre}` : 'La oferta no dice el pack'}
-                {pack.ratio ? ` y el costo de Odoo da ${String(pack.ratio).replace('.', ',')} unidades` : ''}. Revisá el vínculo.
+                {pack.ratio ? ` y el costo de Odoo da ${String(pack.ratio).replace('.', ',')} unidades` : ''}.
+                {boton('Cargar el pack')}
             </div>
         );
-    }
-    if (pack.por_nombre) {
-        return (
+    } else {
+        linea = (
             <div style={{ ...base, color: t.color.textMuted }}>
-                No fraccionado: vendemos la misma caja (x{pack.por_nombre})
+                {pack.por_nombre
+                    ? `No fraccionado: vendemos la misma caja (x${pack.por_nombre})`
+                    : 'Se vende igual que en la lista del proveedor'}
+                {boton('Cambiar')}
             </div>
         );
     }
-    return null;
+    return <>{linea}{editor}</>;
+}
+
+// Cuántas unidades del producto de Odoo trae lo que lista el proveedor (nota 284). Se guarda en la
+// oferta, así que vale para todos sus vínculos y para las próximas alertas.
+function PackEditor({ pack, alertId, onCancelar, onGuardado, tokens: t }) {
+    const { showToast } = useToast();
+    const inicial = pack.estado === 'fraccionado' ? pack.cantidad
+        : (pack.por_nombre || (pack.ratio ? Math.max(1, Math.round(pack.ratio)) : 1));
+    const [valor, setValor] = useState(String(inicial));
+    const [guardando, setGuardando] = useState(false);
+
+    // Atajos: "se vende igual" y lo que sugieren el nombre y el costo
+    const sugerencias = [...new Set([
+        1,
+        pack.por_nombre,
+        pack.ratio && Math.round(pack.ratio) > 1 ? Math.round(pack.ratio) : null,
+    ].filter(Boolean))];
+
+    async function guardar(cantidad) {
+        const n = Number(cantidad);
+        if (!Number.isInteger(n) || n < 1) { showToast('Poné un número entero, 1 o más', 'error'); return; }
+        setGuardando(true);
+        const res = await api.put(`/alerts/${alertId}/pack`, { cantidad: n });
+        setGuardando(false);
+        if (res.success) {
+            showToast(n === 1 ? 'Listo: se vende igual que en la lista' : `Listo: caja de ${n}, vendemos por unidad`, 'success');
+            onGuardado();
+        } else showToast(res.error || 'No se pudo guardar el pack', 'error');
+    }
+
+    const texto = { fontSize: t.font.size.xs, fontFamily: t.font.family, color: t.color.textMuted, lineHeight: 1.4 };
+    return (
+        <div style={{
+            marginTop: 6, padding: '8px 10px',
+            background: t.color.surface, border: `1px solid ${t.color.border}`, borderRadius: t.radius.sm,
+            display: 'flex', flexDirection: 'column', gap: 6,
+        }}>
+            <div style={texto}>¿Cuántas unidades de este producto trae lo que lista el proveedor?</div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {sugerencias.map(n => (
+                    <Button key={n} size="sm" variant="ghost" disabled={guardando} onClick={() => guardar(n)}>
+                        {n === 1 ? 'Se vende igual (1)' : `Caja de ${n}`}
+                    </Button>
+                ))}
+            </div>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Input
+                    type="number" min="1" step="1" value={valor}
+                    onChange={e => setValor(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter') guardar(valor); }}
+                    style={{ width: 90, ...t.numericStyle }}
+                    aria-label="Unidades por caja"
+                />
+                <Button size="sm" variant="primary" disabled={guardando} onClick={() => guardar(valor)}>
+                    {guardando ? 'Guardando…' : 'Guardar'}
+                </Button>
+                <Button size="sm" variant="ghost" disabled={guardando} onClick={onCancelar}>Cancelar</Button>
+            </div>
+            <div style={{ ...texto, color: t.color.textFaint }}>
+                Se guarda en la oferta del proveedor y vale para las próximas alertas. Si el producto vinculado
+                no es el mismo, descartá la alerta y corregí el vínculo.
+            </div>
+        </div>
+    );
 }
 
 // ─── Empty state ─────────────────────────────────────────────────────────────────
