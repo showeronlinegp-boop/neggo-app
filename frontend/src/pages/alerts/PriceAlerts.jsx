@@ -32,10 +32,15 @@ export default function PriceAlerts() {
     const [dismissModal, setDismissModal] = useState(null);
     const [dismissNote, setDismissNote] = useState('');
     const [actionLoading, setActionLoading] = useState(false);
+    // Aprobación en bloque (nota 282): ids tildados de la página actual
+    const [seleccion, setSeleccion] = useState(() => new Set());
+    const [confirmBloque, setConfirmBloque] = useState(false);
+    const [progreso, setProgreso] = useState(null); // { hechas, total } mientras aprueba
 
     useEffect(() => { fetchSummary(); }, []);
     useEffect(() => { setPage(1); }, [activeTab]);
     useEffect(() => { fetchData(); }, [activeTab, page]);
+    useEffect(() => { setSeleccion(new Set()); }, [activeTab, page]);
 
     async function fetchSummary() {
         const res = await api.get('/alerts/summary');
@@ -56,6 +61,43 @@ export default function PriceAlerts() {
         setActionLoading(false); setConfirmApprove(null);
         if (res.success) { showToast('Alerta aprobada — Odoo actualizado', 'success'); fetchData(); fetchSummary(); }
         else showToast(res.error || 'Error al aprobar', 'error');
+    }
+
+    function toggleSeleccion(id) {
+        setSeleccion(prev => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id); else next.add(id);
+            return next;
+        });
+    }
+
+    const todasElegidas = data.length > 0 && data.every(a => seleccion.has(a.id));
+    function toggleTodas() {
+        setSeleccion(todasElegidas ? new Set() : new Set(data.map(a => a.id)));
+    }
+
+    // Aprueba de a una (cada aprobación escribe en Odoo); sigue aunque alguna falle
+    async function handleApproveBloque() {
+        const ids = data.filter(a => seleccion.has(a.id)).map(a => a.id);
+        if (!ids.length) return;
+        setProgreso({ hechas: 0, total: ids.length });
+        const errores = [];
+        for (let i = 0; i < ids.length; i++) {
+            const res = await api.put(`/alerts/${ids[i]}/approve`);
+            if (!res.success) {
+                const nombre = data.find(a => a.id === ids[i])?.product_name || `#${ids[i]}`;
+                errores.push(`${nombre}: ${res.error || 'error'}`);
+            }
+            setProgreso({ hechas: i + 1, total: ids.length });
+        }
+        setProgreso(null); setConfirmBloque(false); setSeleccion(new Set());
+        const ok = ids.length - errores.length;
+        if (ok > 0) showToast(`${ok} ${ok === 1 ? 'alerta aprobada' : 'alertas aprobadas'} — Odoo actualizado`, 'success');
+        if (errores.length) showToast(`No se pudieron aprobar ${errores.length}: ${errores.slice(0, 3).join(' · ')}${errores.length > 3 ? '…' : ''}`, 'error');
+        // Si se aprobó toda la página y no era la primera, volver una atrás
+        if (ok === data.length && page > 1 && page >= Math.ceil(total / 20)) setPage(p => p - 1);
+        else fetchData();
+        fetchSummary();
     }
 
     async function handleDismiss() {
@@ -85,6 +127,42 @@ export default function PriceAlerts() {
                 <EmptyState tokens={t} tab={activeTab} />
             ) : (
                 <>
+                    {activeTab === 'pending' && (
+                        <div style={{
+                            display: 'flex', alignItems: 'center', gap: t.space[3], flexWrap: 'wrap',
+                            padding: '10px 16px',
+                            background: seleccion.size ? t.color.surface2 : 'transparent',
+                            border: `1px solid ${t.color.border}`,
+                            borderRadius: t.radius.md,
+                            fontFamily: t.font.family, fontSize: t.font.size.sm, color: t.color.text,
+                        }}>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                                <input
+                                    type="checkbox" checked={todasElegidas} onChange={toggleTodas}
+                                    style={{ width: 16, height: 16, accentColor: t.color.primary, cursor: 'pointer' }}
+                                />
+                                Seleccionar todas las de esta página
+                            </label>
+                            <span style={{ flex: 1, color: t.color.textMuted, ...t.numericStyle }}>
+                                {seleccion.size > 0 && `${seleccion.size} ${seleccion.size === 1 ? 'elegida' : 'elegidas'}`}
+                            </span>
+                            {seleccion.size > 0 && (
+                                <>
+                                    <Button size="sm" variant="ghost" onClick={() => setSeleccion(new Set())}>
+                                        Limpiar
+                                    </Button>
+                                    <Button
+                                        size="sm" variant="primary"
+                                        leftIcon={<Icon.Check size={13} />}
+                                        onClick={() => setConfirmBloque(true)}
+                                    >
+                                        Aprobar {seleccion.size} y actualizar Odoo
+                                    </Button>
+                                </>
+                            )}
+                        </div>
+                    )}
+
                     <div style={{
                         display: 'grid',
                         gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))',
@@ -96,6 +174,8 @@ export default function PriceAlerts() {
                                 alert={alert}
                                 tab={activeTab}
                                 tokens={t}
+                                selected={seleccion.has(alert.id)}
+                                onToggle={() => toggleSeleccion(alert.id)}
                                 onApprove={() => setConfirmApprove(alert)}
                                 onDismiss={() => { setDismissModal(alert); setDismissNote(''); }}
                             />
@@ -130,6 +210,26 @@ export default function PriceAlerts() {
                 message={`¿Aprobás el cambio de precio de "${confirmApprove?.product_name}"? Esto actualiza los precios en Odoo.`}
                 confirmLabel={actionLoading ? 'Aprobando…' : 'Aprobar y actualizar Odoo'}
             />
+
+            {/* Confirm aprobar en bloque */}
+            <Modal
+                isOpen={confirmBloque}
+                onClose={() => { if (!progreso) setConfirmBloque(false); }}
+                title="Aprobar cambios de precio"
+                size="sm"
+                footer={
+                    <>
+                        <Button variant="ghost" onClick={() => setConfirmBloque(false)} disabled={!!progreso}>Cancelar</Button>
+                        <Button variant="primary" onClick={handleApproveBloque} disabled={!!progreso}>
+                            {progreso ? `Aprobando ${progreso.hechas}/${progreso.total}…` : `Aprobar ${seleccion.size} y actualizar Odoo`}
+                        </Button>
+                    </>
+                }
+            >
+                <p style={{ fontSize: t.font.size.base, color: t.color.text, margin: 0, lineHeight: 1.5, fontFamily: t.font.family }}>
+                    ¿Aprobás el cambio de precio de {seleccion.size} {seleccion.size === 1 ? 'producto' : 'productos'}? Esto actualiza los precios en Odoo, de a uno. No cierres la página hasta que termine.
+                </p>
+            </Modal>
 
             {/* Modal descartar */}
             <Modal
@@ -181,7 +281,7 @@ export default function PriceAlerts() {
 }
 
 // ─── Card de alerta ─────────────────────────────────────────────────────────────
-function AlertCard({ alert, tab, tokens: t, onApprove, onDismiss }) {
+function AlertCard({ alert, tab, tokens: t, selected, onToggle, onApprove, onDismiss }) {
     const isOoS = alert.alert_type === 'out_of_stock' || alert.type === 'out_of_stock';
     const pct   = Number(alert.pct_change ?? alert.price_change_pct ?? 0);
     const up    = pct > 0;
@@ -190,7 +290,10 @@ function AlertCard({ alert, tab, tokens: t, onApprove, onDismiss }) {
     const hasCost = alert.old_cost != null && alert.new_cost != null;
 
     return (
-        <Card padding={false} style={{ display: 'flex', flexDirection: 'column' }}>
+        <Card padding={false} style={{
+            display: 'flex', flexDirection: 'column',
+            ...(selected ? { boxShadow: `0 0 0 2px ${t.color.primary}` } : {}),
+        }}>
 
             {/* Header */}
             <div style={{
@@ -198,6 +301,13 @@ function AlertCard({ alert, tab, tokens: t, onApprove, onDismiss }) {
                 borderBottom: `1px solid ${t.color.border}`,
                 display: 'flex', alignItems: 'center', gap: 12,
             }}>
+                {tab === 'pending' && onToggle && (
+                    <input
+                        type="checkbox" checked={!!selected} onChange={onToggle}
+                        aria-label={`Elegir ${alert.product_name || 'alerta'}`}
+                        style={{ width: 16, height: 16, flexShrink: 0, accentColor: t.color.primary, cursor: 'pointer' }}
+                    />
+                )}
                 <ProductThumb
                     imageUrl={alert.image_url}
                     emoji={alert.product_name?.[0]}
