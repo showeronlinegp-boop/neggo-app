@@ -10,9 +10,21 @@
 const pool = require('../config/database');
 const { calculatePrices, getCategoryRule } = require('./rulesEngine');
 const { updateProductPrices } = require('./odooService');
+const { evaluarPack, motivoDudoso } = require('./packAlerta');
 
 // Cambio mínimo de precio para generar alerta en Neggo (%)
 const NEGGO_THRESHOLD_PCT = 5;
+
+// Pack de un vínculo (nota 283): compara la caja (neto del precio anterior, con el que se cargó
+// el costo actual de Odoo) contra el costo de Odoo. sp trae name, source, pack_cantidad,
+// pack_origen y los campos del proveedor que usa calculatePrices.
+function packDelVinculo(sp, categoryRule, company, precioAnterior, costoOdoo) {
+    const { discount_pct } = calculatePrices({ raw_price: precioAnterior, source: sp.source }, sp, categoryRule, company);
+    return evaluarPack({
+        packCantidad: sp.pack_cantidad, packOrigen: sp.pack_origen, nombreOferta: sp.name,
+        netoOferta: Number(precioAnterior) * (1 - discount_pct / 100), costoOdoo,
+    });
+}
 
 // =============================================
 // Procesar cambio de precio (llamado por el scraper)
@@ -32,6 +44,7 @@ async function processPriceChange(supplierProductId, oldPrice, newPrice) {
     // Obtener datos del supplier_product y su proveedor
     const { rows: spRows } = await pool.query(`
         SELECT sp.id, sp.name, sp.source_category, sp.supplier_id, sp.source,
+               sp.pack_cantidad, sp.pack_origen,
                s.default_discount,
                s.markup_neggo, s.markup_preventas, s.prefix
         FROM supplier_products sp
@@ -66,8 +79,14 @@ async function processPriceChange(supplierProductId, oldPrice, newPrice) {
             const categoryRule = await getCategoryRule(
                 pool, sp.supplier_id, sp.source_category, 'preventas'
             );
+            // Caja del proveedor vendida por unidad en Odoo: precios por unidad (nota 283)
+            const pack = packDelVinculo(sp, categoryRule, 'preventas', oldPrice, mapping.standard_price);
+            if (pack.estado === 'dudoso') {
+                console.warn(`⚠️ Preventas sin actualizar — producto Odoo ${mapping.odoo_product_id}: ${motivoDudoso(pack, mapping.odoo_name)}`);
+                continue;
+            }
             const prices = calculatePrices(
-                { raw_price: newPrice, source: sp.source }, sp, categoryRule, 'preventas'
+                { raw_price: newPrice / pack.cantidad, source: sp.source }, sp, categoryRule, 'preventas'
             );
 
             await updateProductPrices(
@@ -87,6 +106,7 @@ async function processPriceChange(supplierProductId, oldPrice, newPrice) {
                     odoo_id: mapping.odoo_product_id,
                     company: 'preventas',
                     name: mapping.odoo_name,
+                    pack: pack.cantidad,
                     new_cost: prices.cost,
                     new_sale_price: prices.sale_price
                 }])
@@ -141,6 +161,7 @@ async function approveAlert(alertId, userId) {
                pa.status, pa.company,
                sp.id AS supplier_product_id, sp.name AS product_name,
                sp.source_category, sp.supplier_id, sp.source,
+               sp.name, sp.pack_cantidad, sp.pack_origen,
                s.default_discount,
                s.markup_neggo, s.markup_preventas
         FROM price_alerts pa
@@ -161,20 +182,33 @@ async function approveAlert(alertId, userId) {
 
     // Buscar mappings de Neggo para este producto
     const { rows: mappings } = await pool.query(`
-        SELECT pm.id, pm.odoo_product_id, pm.odoo_company
+        SELECT pm.id, pm.odoo_product_id, pm.odoo_company,
+               opc.name AS odoo_name, opc.standard_price
         FROM product_mappings pm
+        LEFT JOIN odoo_products_cache opc
+               ON opc.odoo_id = pm.odoo_product_id AND opc.company = pm.odoo_company
         WHERE pm.supplier_product_id = $1 AND pm.odoo_company = 'neggo' AND pm.active = true AND pm.es_habitual = true
     `, [alert.supplier_product_id]);
+
+    const categoryRule = await getCategoryRule(pool, alert.supplier_id, alert.source_category, 'neggo');
+    const proveedor = { default_discount: alert.default_discount, markup_neggo: alert.markup_neggo, markup_preventas: alert.markup_preventas };
+
+    // ¿Odoo vende por unidad lo que el proveedor vende en caja? (nota 283). Se decide antes de
+    // escribir nada: con un pack dudoso no se aprueba ningún vínculo.
+    const packs = new Map();
+    for (const mapping of mappings) {
+        const pack = packDelVinculo({ ...alert, ...proveedor }, categoryRule, 'neggo', alert.old_price, mapping.standard_price);
+        if (pack.estado === 'dudoso') throw new Error(motivoDudoso(pack, mapping.odoo_name));
+        packs.set(mapping.id, pack);
+    }
 
     const odooUpdates = [];
 
     for (const mapping of mappings) {
         try {
-            const categoryRule = await getCategoryRule(
-                pool, alert.supplier_id, alert.source_category, 'neggo'
-            );
+            const pack = packs.get(mapping.id);
             const prices = calculatePrices(
-                { raw_price: alert.new_price, source: alert.source },
+                { raw_price: Number(alert.new_price) / pack.cantidad, source: alert.source },
                 { default_discount: alert.default_discount, markup_neggo: alert.markup_neggo, markup_preventas: alert.markup_preventas },
                 categoryRule,
                 'neggo'
@@ -187,6 +221,7 @@ async function approveAlert(alertId, userId) {
 
             odooUpdates.push({
                 odoo_product_id: mapping.odoo_product_id,
+                pack: pack.cantidad,
                 cost: prices.cost,
                 sale_price: prices.sale_price
             });

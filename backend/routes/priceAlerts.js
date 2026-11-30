@@ -12,16 +12,19 @@ const { authenticate, requireRole } = require('../middleware/auth');
 const { ok, fail, paginated } = require('../utils/response');
 const { approveAlert, dismissAlert, getAlertSummary } = require('../services/priceAlertService');
 const { calculatePrices } = require('../services/rulesEngine');
+const { evaluarPack } = require('../services/packAlerta');
 
 const redondear = (n) => Math.round(n * 100) / 100;
 
 // Agrega a la alerta el costo propio (lista del proveedor menos descuento, nota 215) y,
 // para cada producto de Odoo vinculado, el costo y la venta que escribiría "Aprobar".
+// Si en Odoo se vende fraccionado lo que el proveedor vende en caja, esos precios van
+// por unidad y el vínculo trae el pack (nota 283).
 function conCostoPropio(row) {
     const {
         source, default_discount, markup_neggo, markup_preventas,
         discount_override, markup_neggo_override, markup_preventas_override,
-        linked_odoo_products, ...alerta
+        linked_odoo_products, pack_cantidad, pack_origen, ...alerta
     } = row;
     const linked = Array.isArray(linked_odoo_products) ? linked_odoo_products : [];
     if (alerta.old_price == null || alerta.new_price == null) {
@@ -36,17 +39,24 @@ function conCostoPropio(row) {
     // Cambio de descuento (nota 263): la lista es la misma; "antes" es el costo de Odoo
     const costoOdoo = linked.find(l => l.current_cost != null)?.current_cost;
     const porDescuento = alerta.alert_type === 'discount_change' && costoOdoo != null;
+    // El costo actual de Odoo salió del precio anterior: con ese se compara la caja
+    const netoAnterior = Number(alerta.old_price) * factor;
 
     return {
         ...alerta,
         discount_pct: nuevo.discount_pct,
         old_cost: porDescuento ? redondear(Number(costoOdoo)) : redondear(Number(alerta.old_price) * factor),
         new_cost: porDescuento ? nuevo.cost : redondear(Number(alerta.new_price) * factor),
-        linked_products: linked.map(l => ({
-            ...l,
-            approve_cost: nuevo.cost,
-            approve_price: nuevo.sale_price,
-        })),
+        linked_products: linked.map(l => {
+            const pack = evaluarPack({
+                packCantidad: pack_cantidad, packOrigen: pack_origen, nombreOferta: alerta.product_name,
+                netoOferta: netoAnterior, costoOdoo: l.current_cost,
+            });
+            const porUnidad = calculatePrices(
+                { raw_price: Number(alerta.new_price) / pack.cantidad, source }, proveedor, regla, company
+            );
+            return { ...l, pack, approve_cost: porUnidad.cost, approve_price: porUnidad.sale_price };
+        }),
     };
 }
 
@@ -149,6 +159,8 @@ router.get('/', authenticate, async (req, res) => {
                 sp.image_url,
                 sp.product_url,
                 sp.source,
+                sp.pack_cantidad,
+                sp.pack_origen,
                 -- Proveedor
                 s.id            AS supplier_id,
                 s.name          AS supplier_name,
@@ -216,8 +228,44 @@ router.put('/:id/approve', authenticate, requireRole('admin'), async (req, res) 
     } catch (err) {
         console.error(`❌ Error al aprobar alerta ${alertId}:`, err.message);
         // Devolver 400 para errores de negocio, 500 para técnicos
-        const status = err.message.includes('no encontrada') || err.message.includes('ya fue procesada') ? 400 : 500;
+        const status = err.message.includes('no encontrada') || err.message.includes('ya fue procesada')
+            || err.message.includes('Revisá el vínculo') ? 400 : 500;
         return fail(res, err.message || 'Error al aprobar la alerta', status);
+    }
+});
+
+// =============================================
+// PUT /api/alerts/:id/pack
+// Cargar a mano cuántas unidades de Odoo trae la oferta de la alerta (nota 284).
+// Queda en supplier_products con pack_origen 'manual': manda sobre lo que se deduce del
+// nombre y el costo, y la tabla maestra no lo vuelve a pisar.
+// Body: { cantidad: entero >= 1 }  (1 = se vende igual que la lista del proveedor)
+// =============================================
+
+router.put('/:id/pack', authenticate, requireRole('admin'), async (req, res) => {
+    const alertId = parseInt(req.params.id, 10);
+    const cantidad = Number(req.body?.cantidad);
+
+    if (isNaN(alertId)) return fail(res, 'ID de alerta inválido', 400);
+    if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > 10000) {
+        return fail(res, 'La cantidad tiene que ser un número entero entre 1 y 10000', 400);
+    }
+
+    try {
+        const { rows } = await pool.query(
+            `UPDATE supplier_products sp
+                SET pack_cantidad = $1, pack_origen = 'manual'
+               FROM price_alerts pa
+              WHERE pa.id = $2 AND pa.supplier_product_id = sp.id
+          RETURNING sp.id, sp.name, sp.pack_cantidad, sp.pack_origen`,
+            [cantidad, alertId]
+        );
+        if (!rows.length) return fail(res, 'Alerta no encontrada', 404);
+        console.log(`📦 Pack de "${rows[0].name}" (oferta ${rows[0].id}) cargado a mano: ${cantidad} — alerta ${alertId}, usuario ${req.user.id}`);
+        return ok(res, rows[0]);
+    } catch (err) {
+        console.error(`❌ Error al cargar el pack de la alerta ${alertId}:`, err.message);
+        return fail(res, 'Error al guardar el pack', 500);
     }
 });
 
