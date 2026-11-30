@@ -93,6 +93,17 @@ END $$;
 -- anterior (cortamos la espera, no su trabajo): hasta esta hora no sale nada más.
 ALTER TABLE whatsapp_settings ADD COLUMN IF NOT EXISTS evolution_busy_until TIMESTAMPTZ;
 
+-- Por qué está frenada la cola: 'ocupado' (timeout / rate-overlimit) o 'desconectado'
+-- (Evolution responde «Connection Closed»: la sesión de WhatsApp quedó caída).
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'whatsapp_settings' AND column_name = 'evolution_busy_motivo'
+    ) THEN
+        ALTER TABLE whatsapp_settings ADD COLUMN evolution_busy_motivo VARCHAR(20);
+    END IF;
+END $$;
+
 -- Reparto en el día (lunes a sábado de 9 a 18): cada mensaje del grupo tiene una hora límite
 -- (las 18 de su día). Lo que no entra queda 'omitido' y no se publica.
 -- Dentro de un DO que mira antes: este archivo corre en cada getSettings y un ALTER suelto
