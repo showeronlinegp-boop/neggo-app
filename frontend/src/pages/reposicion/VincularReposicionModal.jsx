@@ -153,6 +153,33 @@ export default function VincularReposicionModal({ producto, onClose, onCambio })
         await cargarVinculos();
     }
 
+    // Nota 287: sacar un vínculo ya confirmado. Queda rechazado (no se vuelve a sugerir),
+    // pero se puede volver a vincular a mano desde la búsqueda.
+    async function desvincular(supplierProductId) {
+        setTrabajando(supplierProductId);
+        setError(null);
+        const res = await api.post('/mappings/vincular/rechazar', {
+            supplierProductId,
+            odooProductId: odooId,
+        });
+        setTrabajando(null);
+        if (!res.success) { setError(res.error || 'No se pudo desvincular'); return; }
+        setAviso('Oferta desvinculada. Si fue un error, buscala y tocá Vincular de nuevo.');
+        await cargarVinculos();
+        onCambio?.();
+    }
+
+    const accionVinculado = (supplierProductId) => (
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <Badge tone="success">Vinculado</Badge>
+            <Button size="sm" variant="ghost" leftIcon={<Icon.X size={13} />}
+                disabled={trabajando === supplierProductId}
+                onClick={() => desvincular(supplierProductId)}>
+                Desvincular
+            </Button>
+        </div>
+    );
+
     return (
         <Modal
             isOpen
@@ -248,9 +275,7 @@ export default function VincularReposicionModal({ producto, onClose, onCambio })
                                 titulo={p.name}
                                 detalle={`${p.supplier_name} · ${p.sku || 'sin código'}${p.costo != null ? ` · ${fmtAR(p.costo)}` : ''}`}
                                 extra={!p.available ? <Badge tone="muted">No disponible</Badge> : null}
-                                accion={ya ? (
-                                    <Badge tone="success">Vinculado</Badge>
-                                ) : (
+                                accion={ya ? accionVinculado(p.id) : (
                                     <Button size="sm" variant="primary" leftIcon={<Icon.Link size={13} />}
                                         disabled={trabajando === p.id}
                                         onClick={() => vincular(p.id)}>
@@ -310,7 +335,7 @@ export default function VincularReposicionModal({ producto, onClose, onCambio })
                                 titulo={m.supplier_name}
                                 detalle={`${m.supplier_name_full} · ${m.supplier_sku || 'sin código'}`}
                                 extra={m.es_habitual ? <Badge tone="success">Habitual</Badge> : null}
-                                accion={<Badge tone="success">Vinculado</Badge>}
+                                accion={accionVinculado(m.supplier_product_id)}
                             />
                         ))}
                     </div>
