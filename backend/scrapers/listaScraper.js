@@ -1,7 +1,7 @@
 const fs = require('fs');
 const BaseScraper = require('./baseScraper');
 const scrapingLogs = require('../services/scrapingLogs');
-const { leerLista } = require('../services/listaExcel');
+const { leerListaArchivo } = require('../services/listaPdf');
 const lista = require('../services/listaService');
 
 // Proporción mínima de la lista anterior que tiene que aparecer para archivar lo que falta
@@ -49,7 +49,7 @@ class ListaScraper extends BaseScraper {
         try {
             const info = this.supplier.scrape_config?.lista || {};
             this.log(`📦 [Lista] Leyendo la lista de "${this.supplier.name}"${info.nombre ? ` (${info.nombre})` : ''}`);
-            const { filas, salteadas } = leerLista(await this.leerArchivo(), { conFotos: !this.dryRun });
+            const { filas, salteadas } = await leerListaArchivo(await this.leerArchivo(), { conFotos: !this.dryRun });
             for (const s of salteadas) this.log(`⚠️ [Lista] Fila ${s.fila} salteada: ${s.motivo}`);
 
             const existentes = await lista.cargarExistentes(this.pool, this.supplier.id);

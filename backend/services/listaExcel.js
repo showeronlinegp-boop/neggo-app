@@ -221,8 +221,6 @@ function leerLista(buffer, { conFotos = true } = {}) {
 
     const det = detectarColumnas(crudas);
     if (!det) throw new Error('No encontré los encabezados: hace falta una columna de nombre y otra de precio');
-    const { filaEncabezado, columnas: c } = det;
-
     let fotos = new Map();
     if (conFotos) {
         try {
@@ -232,20 +230,38 @@ function leerLista(buffer, { conFotos = true } = {}) {
         }
     }
 
+    const { filas, salteadas } = armarFilas(crudas, det, {
+        filaHoja: i => inicio + i, // 0 = primera fila de la hoja (como en el dibujo)
+        foto: filaHoja => fotos.get(filaHoja) || null,
+    });
+    return { hoja, filas, salteadas };
+}
+
+/**
+ * Convierte las filas crudas (debajo del encabezado) en productos. Lo comparten el Excel y el PDF.
+ * @param {Array<Array>} crudas — filas de celdas, con la de encabezados en det.filaEncabezado
+ * @param {{ filaEncabezado: number, columnas: object }} det — de detectarColumnas
+ * @param {object} [opciones]
+ *   filaHoja(i): número de fila (base 0) que se informa · foto(filaHoja, i): la foto de esa fila ·
+ *   donde(i): aclaración para las salteadas (en el PDF, la página)
+ * @returns {{ filas: Array, salteadas: Array<{ fila, motivo }> }}
+ */
+function armarFilas(crudas, det, { filaHoja: numeroFila = i => i, foto = () => null, donde = () => '' } = {}) {
+    const { filaEncabezado, columnas: c } = det;
     const filas = [];
     const salteadas = [];
     for (let i = filaEncabezado + 1; i < crudas.length; i++) {
         const r = crudas[i] || [];
-        const filaHoja = inicio + i; // 0 = primera fila de la hoja (como en el dibujo)
+        const filaHoja = numeroFila(i);
         const nombreCrudo = texto(r[c.nombre]);
         const p = precio(r[c.precio]);
         if (!nombreCrudo && !p) continue; // fila vacía
         if (!nombreCrudo || typeof r[c.nombre] === 'number') {
-            salteadas.push({ fila: filaHoja + 1, motivo: 'sin nombre, parece la de totales' });
+            salteadas.push({ fila: filaHoja + 1, motivo: `${donde(i)}sin nombre, parece la de totales` });
             continue;
         }
         if (!p) {
-            salteadas.push({ fila: filaHoja + 1, motivo: `"${nombreCrudo}" sin precio` });
+            salteadas.push({ fila: filaHoja + 1, motivo: `${donde(i)}"${nombreCrudo}" sin precio` });
             continue;
         }
         const columnaCodigo = c.codigo != null ? texto(r[c.codigo]) : '';
@@ -261,17 +277,19 @@ function leerLista(buffer, { conFotos = true } = {}) {
             precio: p,
             // "Sin Foto" en la columna de clase es una marca del proveedor, no una categoría
             categoria: categoria && !/^sin foto$/i.test(categoria) ? categoria : null,
-            foto: fotos.get(filaHoja) || null,
+            foto: foto(filaHoja, i) || null,
         });
     }
 
     const codigos = asignarCodigos(filas.map(f => ({ codigo: f.codigo_proveedor, zh: f.zh, nombre: f.nombre })));
     filas.forEach((f, i) => { f.codigo = codigos[i]; });
-    return { hoja, filas, salteadas };
+    return { filas, salteadas };
 }
 
 module.exports = {
     leerLista,
+    armarFilas,
+    texto,
     detectarColumnas,
     separarCodigo,
     numeroChino,

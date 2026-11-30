@@ -3,8 +3,8 @@ import api from '../../api/client';
 import Button from '../../components/common/Button';
 import * as Icon from '../../components/common/icons';
 
-// Carga de una lista de precios en Excel (nota 175).
-// 1. Elegís el .xlsx → el backend lo lee y cuenta qué pasaría (no cambia nada todavía).
+// Carga de una lista de precios en Excel o PDF (notas 175 y 288).
+// 1. Elegís el .xlsx o el .pdf → el backend lo lee y cuenta qué pasaría (no cambia nada todavía).
 // 2. "Cargar lista" → queda como lista vigente y corre igual que un scrapeo (se ve en Scraping).
 // La lista vale hasta que llegue la próxima: no se vence por tiempo.
 
@@ -94,7 +94,7 @@ export default function CargarLista({ supplier, tokens: t, onCargada }) {
                     : 'Todavía no se cargó ninguna lista desde acá.'}
             </div>
 
-            <input ref={inputRef} type="file" accept=".xlsx" onChange={elegir} style={{ display: 'none' }} />
+            <input ref={inputRef} type="file" accept=".xlsx,.pdf" onChange={elegir} style={{ display: 'none' }} />
             <div>
                 <Button
                     type="button"
@@ -104,7 +104,7 @@ export default function CargarLista({ supplier, tokens: t, onCargada }) {
                     disabled={leyendo || enCurso}
                     onClick={() => inputRef.current?.click()}
                 >
-                    {leyendo ? 'Leyendo la lista…' : 'Subir lista nueva (.xlsx)'}
+                    {leyendo ? 'Leyendo la lista…' : 'Subir lista nueva (Excel o PDF)'}
                 </Button>
             </div>
 
@@ -125,8 +125,8 @@ export default function CargarLista({ supplier, tokens: t, onCargada }) {
                     {resumen.salteadas?.length > 0 && (
                         <div style={hint}>
                             {resumen.salteadas.length === 1
-                                ? `Se salteó 1 fila del Excel: la ${resumen.salteadas[0].fila} (${resumen.salteadas[0].motivo})`
-                                : `Se saltearon ${resumen.salteadas.length} filas del Excel: ${resumen.salteadas.slice(0, 4).map(s => `la ${s.fila} (${s.motivo})`).join(' · ')}`}
+                                ? `Se salteó 1 fila de la lista: la ${resumen.salteadas[0].fila} (${resumen.salteadas[0].motivo})`
+                                : `Se saltearon ${resumen.salteadas.length} filas de la lista: ${resumen.salteadas.slice(0, 4).map(s => `la ${s.fila} (${s.motivo})`).join(' · ')}`}
                             {resumen.salteadas.length > 4 && ` y ${resumen.salteadas.length - 4} más`}
                         </div>
                     )}
