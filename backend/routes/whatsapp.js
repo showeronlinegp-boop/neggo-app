@@ -231,10 +231,11 @@ router.post('/send-now', async (req, res) => {
 
 router.get('/queue', async (req, res) => {
     try {
-        const busyUntil = await queue.getBusyUntil(pool);
+        const busy = await queue.getBusyInfo(pool);
         return ok(res, {
             now: new Date().toISOString(),
-            evolutionBusyUntil: busyUntil ? busyUntil.toISOString() : null,
+            evolutionBusyUntil: busy ? busy.until.toISOString() : null,
+            evolutionBusyMotivo: busy ? busy.motivo : null,
             messages: await queue.listQueue(pool),
         });
     } catch (err) {

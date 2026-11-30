@@ -18,6 +18,8 @@ const OMITIDO_TEXTO = `No entró en el horario de publicación (${reparto.VENTAN
 // En los dos casos no sale nada más, de ninguna tanda, durante este tiempo.
 const BUSY_AFTER_TIMEOUT_SECONDS = 10 * 60;
 const BUSY_AFTER_RATE_LIMIT_SECONDS = 15 * 60;
+// Con WhatsApp desconectado se prueba de nuevo cada 5 min, sin gastar intentos de las fotos.
+const BUSY_AFTER_DISCONNECT_SECONDS = 5 * 60;
 const SCHEMA_SQL = fs.readFileSync(path.join(__dirname, '..', 'sql', 'whatsapp.sql'), 'utf8');
 
 function clampInterval(value, fallback = 90) {
@@ -424,24 +426,45 @@ async function getBusyUntil(pool, now = new Date()) {
     return rows.length ? new Date(rows[0].at) : null;
 }
 
+/** Por qué está frenada la cola: { until, motivo } o null. */
+async function getBusyInfo(pool, now = new Date()) {
+    const { rows } = await pool.query(`
+        SELECT evolution_busy_until AS at, evolution_busy_motivo AS motivo
+        FROM whatsapp_settings WHERE id = 1 AND evolution_busy_until > $1
+    `, [now]);
+    return rows.length ? { until: new Date(rows[0].at), motivo: rows[0].motivo || 'ocupado' } : null;
+}
+
+/** Evolution sin sesión de WhatsApp (Baileys 428 «Connection Closed»): no es culpa de la foto. */
+function isDisconnectedError(err) {
+    const msg = String(err && err.message != null ? err.message : err || '');
+    return /Connection Closed|Precondition Required/i.test(msg);
+}
+
 function busySecondsFor(err) {
     if (isTimeoutError(err)) return BUSY_AFTER_TIMEOUT_SECONDS;
     if (/rate-overlimit/i.test(String(err && err.message))) return BUSY_AFTER_RATE_LIMIT_SECONDS;
     return 0;
 }
 
-async function markEvolutionBusy(pool, message, seconds, from) {
+async function markEvolutionBusy(pool, message, seconds, from, motivo = 'ocupado') {
     const until = new Date(from.getTime() + seconds * 1000);
     await pool.query(`
         UPDATE whatsapp_settings
-        SET evolution_busy_until = GREATEST(COALESCE(evolution_busy_until, $1), $1)
+        SET evolution_busy_motivo = CASE
+                WHEN evolution_busy_until IS NULL OR evolution_busy_until <= $1 THEN $2
+                ELSE evolution_busy_motivo
+            END,
+            evolution_busy_until = GREATEST(COALESCE(evolution_busy_until, $1), $1)
         WHERE id = 1
-    `, [until]);
+    `, [until, motivo]);
     await logEvent(pool, {
         batchId: message.batch_id,
         messageId: message.id,
         level: 'warn',
-        message: `Evolution sigue ocupado: la cola espera ${Math.round(seconds / 60)} min antes del próximo envío.`,
+        message: motivo === 'desconectado'
+            ? `WhatsApp desconectado (Connection Closed): la foto vuelve a la cola sin gastar intentos; se prueba de nuevo en ${Math.round(seconds / 60)} min.`
+            : `Evolution sigue ocupado: la cola espera ${Math.round(seconds / 60)} min antes del próximo envío.`,
     });
     return until;
 }
@@ -638,6 +661,16 @@ async function markFailed(pool, message, errorText, now, { retry = true } = {}) 
     return row;
 }
 
+/** Devuelve el mensaje a pendiente y le reintegra el intento: la falla fue de la conexión. */
+async function devolverSinIntento(pool, message, errorText, now) {
+    await pool.query(`
+        UPDATE whatsapp_messages
+        SET status = 'pendiente', attempts = GREATEST(attempts - 1, 0),
+            last_error = $3, updated_at = $2
+        WHERE id = $1 AND status = 'enviando'
+    `, [message.id, now, String(errorText).slice(0, 500)]);
+}
+
 async function tick(pool, deps, now = new Date()) {
     const lock = await pool.connect();
     let locked = false;
@@ -673,6 +706,12 @@ async function tick(pool, deps, now = new Date()) {
             return { action: 'enviado', id: message.id };
         } catch (err) {
             const ended = finishedAt();
+            if (isDisconnectedError(err)) {
+                await devolverSinIntento(pool, message, err.message || 'Connection Closed', ended);
+                await markEvolutionBusy(pool, message, BUSY_AFTER_DISCONNECT_SECONDS, ended, 'desconectado');
+                await replanificar(pool, ended).catch((e) => console.error('❌ WhatsApp: reacomodo del reparto:', e.message));
+                return { action: 'desconectado', id: message.id, error: err.message };
+            }
             const retry = !(message.destino === 'estado' && isTimeoutError(err));
             const errorText = !retry
                 ? `Timeout de Evolution: el estado pudo haberse publicado. No se reintenta para no duplicarlo. (${err.message || 'timeout'})`
@@ -704,6 +743,8 @@ module.exports = {
     listBatches,
     listQueue,
     getBusyUntil,
+    getBusyInfo,
+    isDisconnectedError,
     estimateDepartures,
     jitterGaps,
     getBatch,
