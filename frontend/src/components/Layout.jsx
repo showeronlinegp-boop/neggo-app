@@ -282,6 +282,28 @@ export function Topbar({ title, subtitle, actions, onMenuClick, minimizada = fal
     );
 }
 
+// ─── IP de la red local (nota 290) ───────────────────────────────────────────────
+// La anota el vigía de Windows en /storage/red-local.json; se relee cada 5 minutos por si el
+// router la cambia. Sin vigía o sin archivo no se muestra nada.
+function useIpLocal() {
+    const [ip, setIp] = useState(null);
+    useEffect(() => {
+        let vivo = true;
+        const leer = () => {
+            fetch(`/storage/red-local.json?t=${Date.now()}`, { cache: 'no-store' })
+                .then(r => (r.ok ? r.json() : null))
+                .then(d => {
+                    if (vivo && d && /^\d{1,3}(\.\d{1,3}){3}$/.test(d.ip || '')) setIp(d.ip);
+                })
+                .catch(() => {});
+        };
+        leer();
+        const id = setInterval(leer, 5 * 60 * 1000);
+        return () => { vivo = false; clearInterval(id); };
+    }, []);
+    return ip;
+}
+
 // ─── Layout principal ────────────────────────────────────────────────────────────
 export default function Layout() {
     const { tokens: t } = useTheme();
@@ -297,6 +319,8 @@ export default function Layout() {
     const [compactoGuardado, setCompactoGuardado] = useState(leerCompacto);
     // En el celular las notas de prueba no flotan: se activan con un botón del encabezado
     const [slotNotas, setSlotNotas] = useState(null);
+    // IP para entrar desde otra PC o el celular (nota 290)
+    const ipLocal = useIpLocal();
     // En el celular el menú se abre entero sobre la pantalla: nunca va comprimido
     const compacto = compactoGuardado && !isMobile;
     // Barra de arriba minimizada: solo en la compu (en el celular lleva el menú y las notas)
@@ -421,6 +445,14 @@ export default function Layout() {
                         <div style={{ flex: 1, minWidth: 0 }}>
                             <div style={{ fontWeight: t.font.weight.semibold, fontSize: 15, letterSpacing: '-0.01em', color: t.color.text }}>Neggo</div>
                             <div style={{ fontSize: 11, color: t.color.textFaint, marginTop: -2, whiteSpace: 'nowrap' }}>mayorista · pergamino</div>
+                            {ipLocal && (
+                                <div
+                                    title="Para entrar desde otra PC o el celular conectados al mismo WiFi"
+                                    style={{ fontSize: 11, color: t.color.textMuted, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                                >
+                                    Acceso remoto: <span style={{ fontFamily: t.font.mono, fontVariantNumeric: 'tabular-nums', userSelect: 'all' }}>{ipLocal}</span>
+                                </div>
+                            )}
                         </div>
                     )}
                     {!isMobile && <BotonCompacto compacto={compacto} onToggle={toggleCompacto} tokens={t} />}
