@@ -26,16 +26,28 @@ const ventas = armarVentas({
         { order_id: [3800, 'S03800'], product_uom_qty: 1, price_total: 90 },
         { order_id: [3801, 'S03801'], product_uom_qty: 4, price_total: 400 },
         { order_id: [3802, 'S03802'], product_uom_qty: 1, price_total: 100 },
+        { order_id: [3803, 'S03803'], product_uom_qty: 8, price_total: 800 },
     ],
     ventas: [
         { id: 3800, name: 'S03800', date_order: '2026-11-21 14:00:00', partner_id: [7, 'Kiosco Belgrano'], pos_order_count: 0, invoice_ids: [] },
         { id: 3801, name: 'S03801', date_order: '2026-11-10 14:00:00', partner_id: [8, 'Feriante M. Correa'], pos_order_count: 0, invoice_ids: [9001] },
         { id: 3802, name: 'S03802', date_order: '2026-11-11 14:00:00', partner_id: [9, 'Otro'], pos_order_count: 1, invoice_ids: [] },
+        { id: 3803, name: 'S03803', date_order: '2026-11-25 14:00:00', partner_id: [748, 'Maria marta derrico'], pos_order_count: 1, invoice_ids: [] },
     ],
     facturas: { 9001: 'FAC B 0004-00018231' },
+    ticketsDeVenta: { 3803: { nombre: 'neggo - 000171', factura: '0001/2026/02503 (S03803)' } },
     excluirPartners: [1516],
 });
-assert.deepStrictEqual(ventas.map((v) => `${v.tipo}-${v.odoo_id}`), ['pos-2600', 'pos-2596', 'venta-3801'], 'ordenadas por fecha, sin repetidas ni roturas');
+assert.deepStrictEqual(ventas.map((v) => `${v.tipo}-${v.odoo_id}`),
+    ['venta-3803', 'pos-2600', 'pos-2596', 'venta-3802', 'venta-3801'], 'ordenadas por fecha, sin repetidas ni roturas');
+// nota 292: cobradas en el PdV con «Anticipo» (el ticket no trae el artículo) → quedan como venta, con el ticket
+assert.strictEqual(ventas[0].referencia, 'neggo - 000171');
+assert.strictEqual(ventas[0].factura, '0001/2026/02503');
+assert.strictEqual(ventas[0].cantidad, 8);
+assert.ok(coincideVenta(ventas[0], '000171'));
+assert.strictEqual(ventas[3].referencia, null);
+ventas.splice(3, 1);
+ventas.shift();
 assert.strictEqual(ventas[1].cantidad, 3);
 assert.strictEqual(ventas[1].total, 300);
 assert.strictEqual(ventas[1].factura, '0001/2026/02648');
