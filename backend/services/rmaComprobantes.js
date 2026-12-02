@@ -38,9 +38,11 @@ function num(v) {
  *  ventaLineas: sale.order.line [{ order_id, product_uom_qty, price_total }]
  *  ventas: sale.order [{ id, name, date_order, partner_id, pos_order_count, invoice_ids }]
  *  facturas: { [account.move id]: nombre }
- * Una venta cobrada en el PdV aparece una sola vez: como ticket (memoria odoo-pos-derivados).
+ *  ticketsDeVenta: { [sale.order id]: { nombre, factura } } ticket del PdV que cobró la venta
+ * Una venta cobrada en el PdV aparece una sola vez: como ticket si el ticket trae el artículo; si el
+ * ticket solo trae el «Anticipo (PdV)», como venta con el número y la factura del ticket (nota 292).
  */
-function armarVentas({ posLineas = [], posOrdenes = [], ventaLineas = [], ventas = [], facturas = {}, excluirPartners = [] }) {
+function armarVentas({ posLineas = [], posOrdenes = [], ventaLineas = [], ventas = [], facturas = {}, ticketsDeVenta = {}, excluirPartners = [] }) {
     const filas = new Map();
     const ordenPos = new Map(posOrdenes.map((o) => [o.id, o]));
     const ventasCobradasEnPos = new Set();
@@ -72,18 +74,19 @@ function armarVentas({ posLineas = [], posOrdenes = [], ventaLineas = [], ventas
     for (const l of ventaLineas) {
         const v = venta.get(m2oId(l.order_id));
         if (!v) continue;
-        if ((v.pos_order_count || 0) > 0 || ventasCobradasEnPos.has(v.id)) continue;
+        if (ventasCobradasEnPos.has(v.id)) continue;
         const clave = `venta-${v.id}`;
         const facturaId = (v.invoice_ids || []).find((id) => facturas[id]);
+        const ticket = ticketsDeVenta[v.id] || null;
         const f = filas.get(clave) || {
             tipo: 'venta',
             odoo_id: v.id,
             nombre: v.name,
-            referencia: null,
+            referencia: ticket ? ticket.nombre : null,
             fecha: fechaAr(v.date_order),
             fecha_hora: v.date_order,
             cliente: { id: m2oId(v.partner_id), nombre: m2oName(v.partner_id) },
-            factura: facturaId ? limpiarFactura(facturas[facturaId]) : null,
+            factura: facturaId ? limpiarFactura(facturas[facturaId]) : limpiarFactura(ticket && ticket.factura),
             cantidad: 0,
             total: 0,
         };

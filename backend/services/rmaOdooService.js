@@ -40,6 +40,27 @@ async function leerPorIds(model, ids, fields, ctx) {
 }
 
 /**
+ * Ventas cobradas en el PdV cuyo ticket no trae el artículo (se cobró el «Anticipo (PdV)», nota 292):
+ * número y factura del ticket para la fila de la venta. → { [sale.order id]: { nombre, factura } }
+ */
+async function ticketsDeVentas(ventas, posLineas, ctx) {
+    const conTicket = new Set(posLineas.map((l) => armado.m2oId(l.sale_order_origin_id)).filter(Boolean));
+    const ids = ventas.filter((v) => (v.pos_order_count || 0) > 0 && !conTicket.has(v.id)).map((v) => v.id);
+    if (!ids.length) return {};
+    const lineas = await callOdoo('pos.order.line', 'search_read', [[['sale_order_origin_id', 'in', ids]]],
+        { fields: ['order_id', 'sale_order_origin_id'], ...ctx });
+    const tickets = await leerPorIds('pos.order', lineas.map((l) => armado.m2oId(l.order_id)), ['id', 'name', 'account_move', 'state'], ctx);
+    const ticket = new Map(tickets.filter((t) => t.state !== 'cancel').map((t) => [t.id, t]));
+    const out = {};
+    for (const l of lineas) {
+        const t = ticket.get(armado.m2oId(l.order_id));
+        const vid = armado.m2oId(l.sale_order_origin_id);
+        if (t && vid && !out[vid]) out[vid] = { nombre: t.name, factura: armado.m2oName(t.account_move) || null };
+    }
+    return out;
+}
+
+/**
  * Ventas del artículo en la empresa (últimos 2 años), una fila por comprobante.
  * partnerId acota a un cliente; q filtra por cliente, número, ticket o factura.
  */
@@ -75,7 +96,9 @@ async function ventasDeArticulo({ company, productId, partnerId = null, q = '' }
         for (const m of movs) if (m.state !== 'cancel' && m.name && m.name !== '/') facturas[m.id] = m.name;
     }
 
-    const filas = armado.armarVentas({ posLineas, posOrdenes, ventaLineas, ventas, facturas, excluirPartners: [PARTNER_ROTURAS] });
+    const ticketsDeVenta = await ticketsDeVentas(ventas, posLineas, ctx);
+
+    const filas = armado.armarVentas({ posLineas, posOrdenes, ventaLineas, ventas, facturas, ticketsDeVenta, excluirPartners: [PARTNER_ROTURAS] });
     return filas.filter((f) => armado.coincideVenta(f, q)).slice(0, 60);
 }
 
