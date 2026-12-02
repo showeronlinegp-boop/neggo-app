@@ -15,6 +15,7 @@ const {
     supplierNetCost,
 } = require('../services/supplierBreakdown');
 const { ETIQUETA_PENDIENTES } = require('../services/pedidoEnvioService');
+const { listarExcluidas, marcarExcluida, marcarCotizaciones, sinExcluidas } = require('../services/cotizacionesExcluidasService');
 
 // =============================================
 // Helper: re-sincroniza las líneas de los sale.orders en Odoo
@@ -778,7 +779,13 @@ router.get('/odoo-quotations', authenticate, async (req, res) => {
                 ? odooService.getPreventasQuotations(['sale'], { sinFactura: true })
                 : [],
         ]);
-        const quotations = [...cotizaciones, ...ordenesSinFactura];
+        let quotations = [...cotizaciones, ...ordenesSinFactura];
+        // Nota 291: marca las que se sacaron de Pedidos por proveedor. Si la base falla, carga igual.
+        try {
+            quotations = marcarCotizaciones(quotations, await listarExcluidas());
+        } catch (err) {
+            console.warn('⚠️ No pude leer las cotizaciones excluidas:', err.message);
+        }
         console.log(`📋 ${quotations.length} cotizaciones traídas de Odoo Preventas`);
         ok(res, quotations);
     } catch (err) {
@@ -787,14 +794,34 @@ router.get('/odoo-quotations', authenticate, async (req, res) => {
     }
 });
 
+// POST /api/preventas/odoo-quotations/:id/excluir — nota 291
+// Body: { excluir: true|false, name }. Saca la cotización de Pedidos por proveedor
+// (o la vuelve a sumar). Solo en la app: no toca Odoo.
+router.post('/odoo-quotations/:id/excluir', authenticate, requireRole('admin', 'operador'), async (req, res) => {
+    try {
+        const excluir = req.body?.excluir !== false;
+        const excluida = await marcarExcluida(req.params.id, excluir, { orderName: req.body?.name, userId: req.user.id });
+        console.log(`📦 Cotización ${req.body?.name || req.params.id} ${excluida ? 'fuera de' : 'de vuelta en'} Pedidos por proveedor`);
+        ok(res, { id: Number(req.params.id), excluida });
+    } catch (err) {
+        console.error('❌ Error al excluir cotización:', err.message);
+        fail(res, err.message, err.statusCode || 500);
+    }
+});
+
 // GET /api/preventas/odoo-quotations/by-supplier
 // Agrupa por el proveedor local del mapping. Si no hay mapping, usa vendor_name
 // de Odoo. Lo que no resuelve queda en "Sin proveedor".
-// Solo cotizaciones enviadas, igual que /odoo-quotations.
+// Solo cotizaciones enviadas, igual que /odoo-quotations, menos las que se
+// sacaron a mano desde Cotizaciones (nota 291).
 router.get('/odoo-quotations/by-supplier', authenticate, async (req, res) => {
     try {
         const odooService = require('../services/odooService');
-        const quotations  = await odooService.getPreventasQuotations(['sent']);
+        const [enviadas, excluidas] = await Promise.all([
+            odooService.getPreventasQuotations(['sent']),
+            listarExcluidas(),
+        ]);
+        const quotations = sinExcluidas(enviadas, excluidas);
 
         if (quotations.length === 0) return ok(res, []);
 
