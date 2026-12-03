@@ -127,12 +127,16 @@ function qtyCampoDeFase(estado) {
 }
 
 // Cuánto se espera en la fase (completo). Con el envío 1 validado, en el control
-// sólo se cuenta lo armado: lo demás quedó en el backorder del envío 1 (pendiente de armar).
+// sólo se cuenta lo armado (con las extra que se sumaron al armar, nota 294): lo demás quedó
+// en el backorder del envío 1 (pendiente de armar). Sin validar, lo pedido o lo armado si es más.
 // Se puede cargar de más: las extra salen en el envío y al cerrar la orden se iguala a lo entregado.
 function topeDeFase(item, estado, validado) {
     const pedida = num(item.qty_pedida);
     if (estado === 'controlando' && validado) {
-        return Math.min(pedida, Math.max(0, num(item.qty_armada)));
+        return Math.max(0, num(item.qty_armada));
+    }
+    if (estado === 'controlando') {
+        return Math.max(pedida, num(item.qty_armada));
     }
     return pedida;
 }

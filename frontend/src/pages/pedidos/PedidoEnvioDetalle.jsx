@@ -38,12 +38,15 @@ function envio1Validado(envio) {
 }
 
 // Hasta cuánto se cuenta. Con el envío 1 validado, el control es sobre lo armado:
-// el resto quedó en el backorder del envío 1, pendiente de armar.
+// el resto quedó en el backorder del envío 1, pendiente de armar. Las extra que se sumaron
+// al armar también se controlan (nota 294).
 function topeDe(item, envio) {
     const pedida = Number(item.qty_pedida) || 0;
     const controlEnvio1 = (envio.estado === 'controlando' || envio.estado === 'saldado')
         && envio1Validado(envio);
-    return controlEnvio1 ? Math.min(pedida, Number(item.qty_armada) || 0) : pedida;
+    const armada = Number(item.qty_armada) || 0;
+    if (controlEnvio1) return armada;
+    return envio.estado === 'controlando' ? Math.max(pedida, armada) : pedida;
 }
 
 // Nota 274: estado de una línea de Preventas según lo asignado a la cotización en Ingreso
