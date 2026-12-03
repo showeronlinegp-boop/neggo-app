@@ -151,6 +151,11 @@ function testFaseQty() {
     assert.strictEqual(topeDeFase({ qty_pedida: 1, qty_armada: 0 }, 'controlando', true), 0);
     assert.strictEqual(topeDeFase(it, 'controlando', false), 3);
     assert.strictEqual(topeDeFase(it, 'armando', true), 3);
+    // Nota 294: lo armado de más (pedido 1, armado 20) se controla entero
+    const extra = { qty_pedida: 1, qty_armada: 20 };
+    assert.strictEqual(topeDeFase(extra, 'controlando', true), 20);
+    assert.strictEqual(topeDeFase(extra, 'controlando', false), 20);
+    assert.strictEqual(topeDeFase(extra, 'armando', true), 1);
 }
 
 function item(over = {}) {
