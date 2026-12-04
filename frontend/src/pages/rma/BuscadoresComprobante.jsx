@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../../api/client';
 import { useTheme } from '../../theme/ThemeContext';
 import { fmtAR, fmtInt } from '../../theme/tokens';
@@ -10,6 +11,7 @@ import { fmtFecha } from './rmaUi';
 // Buscadores por ARTÍCULO del módulo de garantías (fase 2):
 //  - BuscarVenta: quién compró el artículo (tickets del PdV y ventas de Odoo) → boleta del cliente
 //  - BuscarCompra: de qué compra salió (órdenes de compra de Odoo e ingresos de mercadería) → reclamo al proveedor
+//  - IngresosDelArticulo: las mismas compras, solo para mirar, en la ficha del caso (nota 295)
 
 export function claveVenta(f) {
     return f ? `${f.tipo}-${f.odoo_id}` : null;
@@ -17,6 +19,44 @@ export function claveVenta(f) {
 
 export function claveCompra(f) {
     return f ? `${f.tipo}-${f.ref_id}` : null;
+}
+
+/** "factura 0001-123" → "Factura 0001-123"; sin número → "Factura sin número". */
+function textoBoleta(ingreso) {
+    if (!ingreso) return null;
+    const txt = String(ingreso.comprobante || '').trim();
+    if (!txt) return 'Boleta sin cargar';
+    const conMayus = txt.charAt(0).toUpperCase() + txt.slice(1);
+    return ingreso.numero ? conMayus : `${conMayus} sin número`;
+}
+
+/** Badge del estado del ingreso de la app: confirmado o todavía sin confirmar. */
+function EstadoIngreso({ ingreso }) {
+    if (!ingreso) return null;
+    return ingreso.estado === 'confirmado'
+        ? <Badge tone="success">Confirmado</Badge>
+        : <Badge tone="warn">Sin confirmar</Badge>;
+}
+
+/** Trae las compras del artículo (OC de Odoo + ingresos de la app, confirmados o no). */
+function useComprasDelArticulo(company, productId, fechaVenta) {
+    const [estado, setEstado] = useState({ cargando: true, filas: [], sugerida: null, error: null });
+    useEffect(() => {
+        if (!productId) return undefined;
+        let vivo = true;
+        setEstado((e) => ({ ...e, cargando: true, error: null }));
+        api.get('/rma/compras', { company, product_id: productId, fecha_venta: fechaVenta }).then((r) => {
+            if (!vivo) return;
+            setEstado({
+                cargando: false,
+                filas: r.success ? r.data.filas || [] : [],
+                sugerida: r.success ? r.data.sugerida : null,
+                error: r.success ? null : r.error || 'No se pudieron buscar las compras',
+            });
+        });
+        return () => { vivo = false; };
+    }, [company, productId, fechaVenta]);
+    return estado;
 }
 
 function Caja({ t, children }) {
@@ -118,27 +158,16 @@ export function BuscarVenta({ company, productId, partnerId = null, elegida, onE
  */
 export function BuscarCompra({ company, productId, fechaVenta = null, elegida, onElegir, autoSugerir = false }) {
     const { tokens: t } = useTheme();
-    const [estado, setEstado] = useState({ cargando: true, filas: [], sugerida: null, error: null });
+    const estado = useComprasDelArticulo(company, productId, fechaVenta);
     const sugerido = useRef(false);
 
     useEffect(() => {
-        if (!productId) return undefined;
-        let vivo = true;
-        setEstado((e) => ({ ...e, cargando: true, error: null }));
-        api.get('/rma/compras', { company, product_id: productId, fecha_venta: fechaVenta }).then((r) => {
-            if (!vivo) return;
-            const filas = r.success ? r.data.filas || [] : [];
-            const sugerida = r.success ? r.data.sugerida : null;
-            setEstado({ cargando: false, filas, sugerida, error: r.success ? null : r.error || 'No se pudieron buscar las compras' });
-            if (autoSugerir && !elegida && sugerida && !sugerido.current) {
-                sugerido.current = true;
-                const f = filas.find((x) => claveCompra(x) === sugerida);
-                if (f) onElegir(f);
-            }
-        });
-        return () => { vivo = false; };
+        if (estado.cargando || !autoSugerir || elegida || !estado.sugerida || sugerido.current) return;
+        sugerido.current = true;
+        const f = estado.filas.find((x) => claveCompra(x) === estado.sugerida);
+        if (f) onElegir(f);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [company, productId, fechaVenta]);
+    }, [estado]);
 
     const sel = claveCompra(elegida);
     return (
@@ -154,6 +183,7 @@ export function BuscarCompra({ company, productId, fechaVenta = null, elegida, o
                                     </span>
                                     <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 }}>
                                         {estado.sugerida === claveCompra(f) && <Badge tone="primary">Sugerida</Badge>}
+                                        {f.tipo === 'ingreso_app' && <EstadoIngreso ingreso={f.ingreso} />}
                                         <span style={{ fontSize: t.font.size.sm, color: t.color.textMuted, ...t.numericStyle }}>{fmtFecha(f.fecha)}</span>
                                     </span>
                                 </div>
@@ -168,5 +198,53 @@ export function BuscarCompra({ company, productId, fechaVenta = null, elegida, o
                             </Fila>
                         ))}
         </Caja>
+    );
+}
+
+/**
+ * Solo para mirar: en qué boletas entró el artículo (ingresos de mercadería de la app, confirmados o no,
+ * y órdenes de compra de Odoo). Cada ingreso abre su pantalla de Ingreso de mercadería.
+ */
+export function IngresosDelArticulo({ company, productId, fechaVenta = null }) {
+    const { tokens: t } = useTheme();
+    const estado = useComprasDelArticulo(company, productId, fechaVenta);
+    const linkStyle = { color: t.color.primary, fontWeight: t.font.weight.medium, textDecoration: 'none' };
+
+    if (estado.cargando) return <Mensaje t={t}>Buscando en qué boletas entró este artículo…</Mensaje>;
+    if (estado.error) return <Mensaje t={t} tono="error">{estado.error}</Mensaje>;
+    if (!estado.filas.length) return <Mensaje t={t}>Este artículo no aparece en ningún ingreso de mercadería ni orden de compra.</Mensaje>;
+
+    return (
+        <div style={{ display: 'flex', flexDirection: 'column' }}>
+            {estado.filas.map((f) => {
+                const ing = f.ingreso;
+                const esIngreso = f.tipo === 'ingreso_app';
+                return (
+                    <div key={claveCompra(f)} style={{ display: 'flex', flexDirection: 'column', gap: 3, padding: '10px 0', borderBottom: `1px solid ${t.color.border}` }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                            <span style={{ fontSize: t.font.size.base, fontWeight: t.font.weight.medium, color: t.color.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {f.proveedor.nombre || 'Proveedor sin nombre'}
+                            </span>
+                            <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 }}>
+                                {estado.sugerida === claveCompra(f) && <Badge tone="primary">Más probable</Badge>}
+                                {ing ? <EstadoIngreso ingreso={ing} /> : null}
+                                <span style={{ fontSize: t.font.size.sm, color: t.color.textMuted, ...t.numericStyle }}>{fmtFecha(f.fecha)}</span>
+                            </span>
+                        </div>
+                        <div style={{ fontSize: t.font.size.sm, color: t.color.text, ...t.numericStyle }}>
+                            {ing ? textoBoleta(ing) : 'Orden de compra de Odoo, sin ingreso cargado en la app'}
+                            <span style={{ color: t.color.textMuted }}>
+                                {` · ${fmtInt(f.cantidad)} u.`}
+                                {f.precio ? ` · ${fmtAR(f.precio)} c/u` : ''}
+                            </span>
+                        </div>
+                        <div style={{ fontSize: t.font.size.xs, color: t.color.textMuted, display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                            {ing && <Link to={`/ingreso/${ing.id}`} style={linkStyle}>Ver ingreso #{ing.id}</Link>}
+                            {!esIngreso && <span style={{ fontFamily: t.font.mono }}>{f.nombre} · orden de compra</span>}
+                        </div>
+                    </div>
+                );
+            })}
+        </div>
     );
 }
