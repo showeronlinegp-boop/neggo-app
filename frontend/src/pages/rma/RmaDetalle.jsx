@@ -13,7 +13,7 @@ import Modal from '../../components/common/Modal';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import ProductThumb from '../../components/common/ProductThumb';
 import * as Icon from '../../components/common/icons';
-import { BuscarVenta, BuscarCompra } from './BuscadoresComprobante';
+import { BuscarVenta, BuscarCompra, IngresosDelArticulo } from './BuscadoresComprobante';
 import {
     ESTADO_RMA, MOTIVOS_RMA, RESOLUCIONES_RMA, ACCION_RMA, ROLES_ACCION,
     codigoCaso, fmtFecha, fmtFechaHora, fmtDias, labelDe, textoComprobante, estiloTextarea, estiloLabel,
@@ -435,6 +435,15 @@ export default function RmaDetalle() {
                             {resolucion && <Dato t={t} label="Qué hizo el proveedor">{resolucion}</Dato>}
                             <Dato t={t} label="Ingresó">{[fmtFecha(c.created_at), c.creado_por ? `cargó ${c.creado_por}` : null].filter(Boolean).join(' · ')}</Dato>
                         </div>
+                    </Card>
+
+                    <Card>
+                        <span style={{ ...lbl, fontSize: t.font.size.lg, fontWeight: t.font.weight.semibold, marginBottom: 4 }}>Boletas en las que entró</span>
+                        <div style={{ fontSize: t.font.size.sm, color: t.color.textMuted, marginBottom: 4 }}>
+                            Ingresos de mercadería de este artículo, confirmados o no, y órdenes de compra de Odoo.
+                        </div>
+                        <IngresosDelArticulo company={c.company} productId={c.producto.odoo_product_id}
+                            fechaVenta={c.comprobante_cliente.fecha ? String(c.comprobante_cliente.fecha).slice(0, 10) : null} />
                     </Card>
 
                     <Card>
