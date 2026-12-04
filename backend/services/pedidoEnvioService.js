@@ -109,16 +109,31 @@ function normalizarCode(s) {
     return sinCeros || raw;
 }
 
-function itemPorCodigo(items, code) {
+function itemsPorCodigo(items, code) {
     const raw = String(code || '').trim();
-    if (!raw) return null;
+    if (!raw) return [];
     const n = normalizarCode(raw);
-    return items.find((it) => {
+    return (items || []).filter((it) => {
         const codes = [it.barcode, it.internal_ref]
             .filter(Boolean)
             .map((c) => String(c).trim());
         return codes.includes(raw) || codes.map(normalizarCode).includes(n);
-    }) || null;
+    });
+}
+
+function itemPorCodigo(items, code) {
+    return itemsPorCodigo(items, code)[0] || null;
+}
+
+// Si el pedido repite el producto en varias líneas, el escaneo va a la primera que todavía
+// tiene lugar en la fase; si están todas completas, a la última que se puede cargar (nota 297).
+function itemParaEscaneo(items, code, campo, topeDe) {
+    const candidatos = itemsPorCodigo(items, code);
+    if (!candidatos.length) return null;
+    const conLugar = candidatos.find((it) => num(it[campo]) < topeDe(it));
+    if (conLugar) return conLugar;
+    const cargables = candidatos.filter((it) => topeDe(it) > 0);
+    return cargables.length ? cargables[cargables.length - 1] : candidatos[0];
 }
 
 function qtyCampoDeFase(estado) {
@@ -297,18 +312,26 @@ function estadoSegunOdoo(local, etapa) {
 }
 
 // Cantidad hecha en Odoo (stock.move.quantity) → ítems locales, por línea y si no por producto.
+// Una línea con moves propios (aunque estén cancelados) se lee sólo por línea: si el pedido
+// repite el producto, la otra línea no se lleva lo de ésta (nota 297: el cable de 1 que no
+// se armó figuraba con los 2 armados de la otra línea y el control se cargó ahí).
 function qtyDesdeMoves(items, moves) {
-    const vivos = (moves || []).filter((m) => m && m.state !== 'cancel');
+    const todos = (moves || []).filter(Boolean);
+    const lineasDeItems = new Set((items || []).map((it) => it.odoo_line_id).filter(Boolean));
+    const lineasConMove = new Set(todos.map((m) => m.sale_line_id).filter(Boolean));
     const porLinea = new Map();
     const porProd = new Map();
-    for (const m of vivos) {
+    for (const m of todos.filter((x) => x.state !== 'cancel')) {
         const q = num(m.quantity);
         if (m.sale_line_id) porLinea.set(m.sale_line_id, (porLinea.get(m.sale_line_id) || 0) + q);
-        if (m.product_id) porProd.set(m.product_id, (porProd.get(m.product_id) || 0) + q);
+        // Por producto sólo lo que no es de otra línea del pedido
+        if (m.product_id && !(m.sale_line_id && lineasDeItems.has(m.sale_line_id))) {
+            porProd.set(m.product_id, (porProd.get(m.product_id) || 0) + q);
+        }
     }
     return (items || []).map((it) => {
         let q = 0;
-        if (it.odoo_line_id && porLinea.has(it.odoo_line_id)) q = porLinea.get(it.odoo_line_id);
+        if (it.odoo_line_id && lineasConMove.has(it.odoo_line_id)) q = porLinea.get(it.odoo_line_id) || 0;
         else if (it.odoo_product_id && porProd.has(it.odoo_product_id)) q = porProd.get(it.odoo_product_id);
         return { id: it.id, qty: qtyEntera(q) };
     });
@@ -594,7 +617,9 @@ function planQtyMovesArmado(moves, items, campo = 'qty_armada') {
         };
         writes.push(w);
         if (porLinea) ultimoPorLinea.set(mv.sale_line_id, w);
-        else if (mv.product_id && restantesProd.has(mv.product_id)) ultimoPorProd.set(mv.product_id, w);
+        // Último move del producto, sea o no de su línea: lo cargado en otra línea del mismo
+        // producto que no tiene move acá sale igual y no se pierde (nota 297)
+        if (mv.product_id && restantesProd.has(mv.product_id)) ultimoPorProd.set(mv.product_id, w);
     }
     // Unidades extra (más que lo pedido): van al último move de su línea o de su producto
     for (const [lineId, resto] of restantesLinea) {
@@ -1009,6 +1034,49 @@ function mensajeNadaParaEntregar(items, moves, nombreSalida) {
     return `No hay nada controlado para entregar en ${nombreSalida || 'la entrega de Odoo'}. Controlá los productos antes de cerrar.`;
 }
 
+function listaProductos(filas) {
+    return filas.map((f) => `«${f.product_name || `producto ${f.product_id}`}» (${f.detalle})`).join(', ');
+}
+
+function mensajeControladoSinLugar(sobrantes, nombreSalida) {
+    const filas = sobrantes.map((s) => ({ ...s, detalle: `${s.qty} controlado` }));
+    return `No cerré nada: ${listaProductos(filas)} no tiene línea en ${nombreSalida || 'la entrega de Odoo'}. `
+        + 'Si se cerrara así, la orden lo sacaría y se iría sin cobrar. Revisá la entrega en Odoo.';
+}
+
+// Productos que la app controló más de lo que Odoo da por entregado. Al igualar la orden a lo
+// entregado, eso saldría de la orden y la mercadería se iría sin cobrar (nota 297). Sin I/O.
+function controladoSinEntregar(items, odoo) {
+    const controlado = new Map();
+    for (const it of items || []) {
+        if (!it.odoo_product_id) continue;
+        const q = qtyEntera(it.qty_controlada);
+        if (q <= 0) continue;
+        const prev = controlado.get(it.odoo_product_id) || { product_name: it.product_name, qty: 0 };
+        prev.qty += q;
+        controlado.set(it.odoo_product_id, prev);
+    }
+    const entregado = new Map();
+    for (const l of lineasProductoOdoo(odoo)) {
+        if (!l.product_id) continue;
+        entregado.set(l.product_id, (entregado.get(l.product_id) || 0) + Math.max(0, num(l.qty_delivered)));
+    }
+    const faltan = [];
+    for (const [productId, c] of controlado) {
+        const e = entregado.get(productId) || 0;
+        if (c.qty > e + 0.0001) {
+            faltan.push({ product_id: productId, product_name: c.product_name, controlada: c.qty, entregada: e });
+        }
+    }
+    return faltan;
+}
+
+function mensajeControladoSinEntregar(faltan, orderName) {
+    const filas = faltan.map((f) => ({ ...f, detalle: `controlado ${f.controlada}, entregado en Odoo ${f.entregada}` }));
+    return `No toqué ${orderName || 'la orden'}: ${listaProductos(filas)}. `
+        + 'Si la igualaba a lo entregado, eso salía de la orden y se iba sin cobrar. Revisá las entregas en Odoo.';
+}
+
 // Depósito 2 pasos: el envío 1 es el Recolectar (internal), validado al terminar
 // el armado. Al cerrar el control se valida la entrega (outgoing) con lo
 // controlado, sin backorder: lo que falta va al pedido de pendientes. En 1 paso no hace nada.
@@ -1065,6 +1133,11 @@ async function validarSalidaAlSaldar(envio, header) {
     const plan = planQtyMovesArmado(moves, items, 'qty_controlada');
     if (!plan.hayAlgo) {
         throw httpError(mensajeNadaParaEntregar(envio.items, moves, salida.name), 409);
+    }
+    if (plan.sobrantes.length) {
+        // Lo controlado sin línea en la entrega no saldría y al igualar la orden lo sacaría:
+        // mercadería que se va sin cobrar (nota 297). No se valida nada.
+        throw httpError(mensajeControladoSinLugar(plan.sobrantes, salida.name), 409);
     }
 
     try {
@@ -2051,10 +2124,12 @@ async function escanear(envioId, code, userId) {
         throw httpError('Escaneá cuando el pedido está en armado o control', 409);
     }
     exigirArmandoConfirmado(envio);
-    const item = itemPorCodigo(envio.items, code);
+    const validado = envio1Validado(envio);
+    const topeDe = (it) => topeDeFase(it, envio.estado, validado);
+    const item = itemParaEscaneo(envio.items, code, campo, topeDe);
     if (!item) throw httpError(`El código ${String(code || '').trim()} no está en este pedido`, 404);
     const actual = num(item[campo]);
-    const tope = topeDeFase(item, envio.estado, envio1Validado(envio));
+    const tope = topeDe(item);
     if (tope <= 0) {
         throw httpError(`«${item.product_name}» no se armó: está pendiente de armar`, 409);
     }
@@ -2255,6 +2330,13 @@ async function igualarYPendientes(envio) {
     if (!odoo) throw httpError('No encontré la orden en Odoo', 404);
     if (ordenFacturada(odoo)) return { backorder: null, writes: [] };
 
+    // Lo controlado tiene que haber salido: si no, igualar lo saca de la orden (nota 297)
+    const faltan = controladoSinEntregar(envio.items, odoo);
+    if (faltan.length) {
+        console.warn(`⚠️ Saldar ${envio.odoo_order_name}: controlado sin entregar en Odoo`, JSON.stringify(faltan));
+        throw httpError(mensajeControladoSinEntregar(faltan, odoo.name || envio.odoo_order_name), 409);
+    }
+
     const plan = planIgualar(odoo);
     // Primero el pedido de pendientes: si algo falla después, al reintentar se reusa
     const backorder = plan.pendientes.length ? await asegurarBackorder(envio, plan) : null;
@@ -2360,6 +2442,7 @@ module.exports = {
     tabDeEstado,
     normalizarCode,
     itemPorCodigo,
+    itemParaEscaneo,
     previewSaldar,
     qtyCampoDeFase,
     topeDeFase,
@@ -2379,6 +2462,7 @@ module.exports = {
     qtyDesdeMoves,
     fuentesDeQty,
     planIgualar,
+    controladoSinEntregar,
     esLineaEnvio,
     esCotizacionParaArmar,
     odooNecesitaConfirmar,
