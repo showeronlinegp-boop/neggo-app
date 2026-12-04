@@ -142,6 +142,9 @@ async function initDatabase() {
             console.log('✅ Configuración inicial creada');
         }
 
+        // Descuento propio de la boleta: si está cargado reemplaza al general del proveedor (nota 298)
+        await pool.query(`ALTER TABLE ingreso_mercaderia ADD COLUMN IF NOT EXISTS descuento_boleta NUMERIC(5,2) DEFAULT NULL`);
+
         // Ingreso v2: cantidad recibida físicamente y tamaño de pack
         await pool.query(`ALTER TABLE ingreso_items ADD COLUMN IF NOT EXISTS received_qty INTEGER DEFAULT 0`);
         await pool.query(`ALTER TABLE ingreso_items ADD COLUMN IF NOT EXISTS pack_size INTEGER DEFAULT 1`);

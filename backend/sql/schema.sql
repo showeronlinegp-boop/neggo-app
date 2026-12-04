@@ -360,6 +360,7 @@ CREATE TABLE IF NOT EXISTS ingreso_mercaderia (
     odoo_purchase_order_id_preventas INTEGER DEFAULT NULL,
     odoo_partner_id          INTEGER DEFAULT NULL,
     costo_envio              NUMERIC(14,2) DEFAULT 0,
+    descuento_boleta         NUMERIC(5,2) DEFAULT NULL,  -- reemplaza al descuento del proveedor (nota 298)
     created_by_user_id       INTEGER REFERENCES users(id) ON DELETE SET NULL,
     confirmed_by_user_id     INTEGER REFERENCES users(id) ON DELETE SET NULL,
     confirmed_at             TIMESTAMP,

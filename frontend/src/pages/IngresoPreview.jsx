@@ -2922,6 +2922,10 @@ export default function IngresoPreview() {
     const [envioInput, setEnvioInput]     = useState('');
     const [savingEnvio, setSavingEnvio]   = useState(false);
 
+    // Descuento de la boleta (nota 298): vacío = usa el del proveedor
+    const [dtoBoletaInput, setDtoBoletaInput] = useState('');
+    const [savingDtoBoleta, setSavingDtoBoleta] = useState(false);
+
     // Filtros del tab preventa
     const [filterPreventaText, setFilterPreventaText]       = useState('');
     const [filterPreventaPending, setFilterPreventaPending] = useState(false);
@@ -2950,6 +2954,8 @@ export default function IngresoPreview() {
                 const envio = parseFloat(result.data.ingreso?.costo_envio || 0);
                 setCostoEnvio(envio);
                 setEnvioInput(envio > 0 ? String(envio) : '');
+                const dtoBoleta = result.data.ingreso?.descuento_boleta;
+                setDtoBoletaInput(dtoBoleta === null || dtoBoleta === undefined ? '' : String(dtoBoleta));
             } else {
                 setError(result.error || 'Error cargando ingreso');
             }
@@ -3406,6 +3412,34 @@ export default function IngresoPreview() {
         finally { setSavingEnvio(false); }
     }, [ingresoId, ingreso?.estado]);
 
+    // Guarda el descuento de la boleta al salir del campo. Vacío = vuelve al del proveedor.
+    // Los costos se recalculan en pantalla con ingreso.default_discount (el efectivo).
+    const handleDtoBoletaSave = useCallback(async () => {
+        if (ingreso?.estado !== 'pending') return;
+        const raw = dtoBoletaInput.trim().replace(',', '.');
+        const valor = raw === '' ? null : Number(raw);
+        if (valor !== null && (!Number.isFinite(valor) || valor < 0 || valor > 100)) {
+            setError('El descuento de la boleta tiene que ser un % entre 0 y 100');
+            return;
+        }
+        const actual = ingreso.descuento_boleta ?? null;
+        if (valor === actual) return;
+        setSavingDtoBoleta(true);
+        try {
+            const res = await api.patch(`/ingreso/${ingresoId}`, { descuento_boleta: valor });
+            if (!res.success) { setError(res.error || 'No se pudo guardar el descuento de la boleta'); return; }
+            const guardado = res.data?.descuento_boleta ?? null;
+            setIngreso(prev => ({
+                ...prev,
+                descuento_boleta: guardado,
+                default_discount: guardado === null ? (prev.supplier_discount || 0) : guardado,
+            }));
+            setDtoBoletaInput(guardado === null ? '' : String(guardado));
+        } catch (err) {
+            setError(err.message || 'No se pudo guardar el descuento de la boleta');
+        } finally { setSavingDtoBoleta(false); }
+    }, [ingresoId, ingreso, dtoBoletaInput]);
+
     const handleUpdateOdooProduct = useCallback(async (itemId, fields) => {
         try {
             const result = await api.patch(`/ingreso/${ingresoId}/items/${itemId}/odoo-product`, fields);
@@ -3723,7 +3757,38 @@ export default function IngresoPreview() {
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: isMobile ? 'stretch' : 'flex-start', width: isMobile ? '100%' : 'auto' }}>
                     {ingreso.supplier_name && (
                         <div style={{ display: 'flex', gap: 12, backgroundColor: C.white, borderRadius: 8, padding: isMobile ? '10px 12px' : '10px 16px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', fontSize: 13, flex: isMobile ? 1 : undefined }}>
-                            <div><div style={{ color: C.gray, fontSize: 11 }}>DESCUENTO</div><div style={{ fontWeight: 'bold', fontSize: 16 }}>{ingreso.default_discount || 0}%</div></div>
+                            <div>
+                                <div style={{ color: C.gray, fontSize: 11 }}>DTO. PROVEEDOR</div>
+                                <div style={{ fontWeight: 'bold', fontSize: 16, color: ingreso.descuento_boleta !== null && ingreso.descuento_boleta !== undefined ? C.gray : C.text, textDecoration: ingreso.descuento_boleta !== null && ingreso.descuento_boleta !== undefined ? 'line-through' : 'none' }}>
+                                    {ingreso.supplier_discount || 0}%
+                                </div>
+                            </div>
+                            <div style={{ width: 1, backgroundColor: C.border }} />
+                            <div title="Si lo cargás, reemplaza al descuento del proveedor solo en esta boleta. Vacío = usa el del proveedor.">
+                                <div style={{ color: C.gray, fontSize: 11 }}>DTO. BOLETA</div>
+                                {ingreso.estado === 'pending' ? (
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            max="100"
+                                            step="0.01"
+                                            value={dtoBoletaInput}
+                                            onChange={e => setDtoBoletaInput(e.target.value)}
+                                            onBlur={handleDtoBoletaSave}
+                                            onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                                            placeholder="—"
+                                            style={{ width: 60, padding: '2px 6px', border: `1px solid ${C.border}`, borderRadius: 4, fontSize: 14, fontWeight: 'bold', fontVariantNumeric: 'tabular-nums' }}
+                                        />
+                                        <span style={{ fontWeight: 'bold', fontSize: 14 }}>%</span>
+                                        {savingDtoBoleta && <span style={{ fontSize: 11, color: C.gray }}>⏳</span>}
+                                    </div>
+                                ) : (
+                                    <div style={{ fontWeight: 'bold', fontSize: 16 }}>
+                                        {ingreso.descuento_boleta !== null && ingreso.descuento_boleta !== undefined ? `${ingreso.descuento_boleta}%` : '—'}
+                                    </div>
+                                )}
+                            </div>
                             <div style={{ width: 1, backgroundColor: C.border }} />
                             <div><div style={{ color: C.gray, fontSize: 11 }}>MARKUP</div><div style={{ fontWeight: 'bold', fontSize: 16 }}>{ingreso.default_markup || 0}%</div></div>
                         </div>

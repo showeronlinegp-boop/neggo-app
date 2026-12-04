@@ -28,6 +28,15 @@ async function copiarFotoAOdoo(odooProductId, imageUrl) {
     return writeOdooImage(odooProductId, buffer.toString('base64'));
 }
 
+// Descuento de la boleta (nota 298): vacío = usa el del proveedor; si no, un % entre 0 y 100.
+// Devuelve { valor } o { error }.
+function parseDescuentoBoleta(raw) {
+    if (raw === undefined || raw === null || String(raw).trim() === '') return { valor: null };
+    const n = parseFloat(String(raw).replace(',', '.'));
+    if (!Number.isFinite(n) || n < 0 || n > 100) return { error: 'El descuento de la boleta tiene que ser un % entre 0 y 100' };
+    return { valor: Math.round(n * 100) / 100 };
+}
+
 // Primera línea de las publicaciones de WhatsApp que salen desde un ingreso
 const WHATSAPP_INGRESO_HEADER = 'Ingreso...';
 
@@ -60,7 +69,7 @@ const uploadImage = multer({
 // =============================================
 
 router.post('/upload', authenticate, upload.single('file'), async (req, res) => {
-    const { supplier_id, comprobante_tipo, comprobante_numero } = req.body;
+    const { supplier_id, comprobante_tipo, comprobante_numero, descuento_boleta } = req.body;
 
     console.log(`📦 Ingreso upload iniciado por usuario ${req.user.id}`);
 
@@ -76,6 +85,9 @@ router.post('/upload', authenticate, upload.single('file'), async (req, res) => 
         if (!['factura', 'remito', 'nota'].includes(comprobante_tipo)) {
             return fail(res, 'comprobante_tipo inválido', 400);
         }
+
+        const descuentoBoleta = parseDescuentoBoleta(descuento_boleta);
+        if (descuentoBoleta.error) return fail(res, descuentoBoleta.error, 400);
 
         const parseResult = await ingresoService.parseCSV(req.file.buffer);
         if (!parseResult.success && parseResult.data.length === 0) {
@@ -96,7 +108,8 @@ router.post('/upload', authenticate, upload.single('file'), async (req, res) => 
             supplier_id ? parseInt(supplier_id, 10) : null,
             comprobante_tipo,
             comprobante_numero,
-            req.user.id
+            req.user.id,
+            descuentoBoleta.valor
         );
 
         console.log(`✅ Ingreso preview creado: ${preview.ingresoId}`);
@@ -134,7 +147,8 @@ router.get('/:ingresoId', authenticate, async (req, res) => {
         const { ingresoId } = req.params;
 
         const ingresoResult = await pool.query(
-            `SELECT im.*, s.name as supplier_name, s.prefix as supplier_prefix, s.default_discount,
+            `SELECT im.*, s.name as supplier_name, s.prefix as supplier_prefix, COALESCE(im.descuento_boleta, s.default_discount, 0) AS default_discount,
+                    COALESCE(s.default_discount, 0) AS supplier_discount,
                     COALESCE(s.markup_neggo, 0)     AS default_markup,
                     COALESCE(s.markup_preventas, 0) AS default_markup_preventas
              FROM ingreso_mercaderia im
@@ -346,6 +360,8 @@ router.get('/:ingresoId', authenticate, async (req, res) => {
                 supplier_name:           ingreso.supplier_name,
                 supplier_prefix:         ingreso.supplier_prefix || null,
                 default_discount:        parseFloat(ingreso.default_discount || 0),
+                supplier_discount:       parseFloat(ingreso.supplier_discount || 0),
+                descuento_boleta:        ingreso.descuento_boleta === null ? null : parseFloat(ingreso.descuento_boleta),
                 default_markup:          parseFloat(ingreso.default_markup   || 0),
                 estado:                  ingreso.estado,
                 total_monto:             ingreso.total_monto,
@@ -377,7 +393,7 @@ router.get('/:ingresoId', authenticate, async (req, res) => {
 
 router.patch('/:ingresoId', authenticate, requireRole('admin'), async (req, res) => {
     const { ingresoId } = req.params;
-    const { costo_envio } = req.body;
+    const { costo_envio, descuento_boleta } = req.body;
 
     try {
         const ingresoCheck = await pool.query(
@@ -395,7 +411,22 @@ router.patch('/:ingresoId', authenticate, requireRole('admin'), async (req, res)
             );
         }
 
-        return ok(res, { costo_envio: Math.max(0, parseFloat(costo_envio) || 0) });
+        // Descuento de la boleta: null vuelve al del proveedor
+        let descuentoBoleta;
+        if (descuento_boleta !== undefined) {
+            descuentoBoleta = parseDescuentoBoleta(descuento_boleta);
+            if (descuentoBoleta.error) return fail(res, descuentoBoleta.error, 400);
+            await pool.query(
+                `UPDATE ingreso_mercaderia SET descuento_boleta = $1 WHERE id = $2`,
+                [descuentoBoleta.valor, ingresoId]
+            );
+            console.log(`✅ Ingreso ${ingresoId}: descuento de boleta ${descuentoBoleta.valor === null ? 'sacado (usa el del proveedor)' : descuentoBoleta.valor + '%'}`);
+        }
+
+        return ok(res, {
+            costo_envio: Math.max(0, parseFloat(costo_envio) || 0),
+            ...(descuentoBoleta ? { descuento_boleta: descuentoBoleta.valor } : {}),
+        });
     } catch (err) {
         console.error('❌ Error en PATCH ingreso:', err);
         return fail(res, err.message, 500);
@@ -656,7 +687,7 @@ router.patch('/:ingresoId/items/:itemId', authenticate, async (req, res) => {
         if ((apply_cost === true || apply_price === true) && fi.odoo_product_id) {
             try {
                 const { rows: ingresoRows } = await pool.query(
-                    `SELECT COALESCE(s.default_discount, 0) AS default_discount,
+                    `SELECT COALESCE(im.descuento_boleta, s.default_discount, 0) AS default_discount,
                             COALESCE(s.markup_neggo, 0) AS default_markup,
                             COALESCE(im.costo_envio,     0) AS costo_envio,
                             COALESCE(im.total_monto,     0) AS total_monto
@@ -942,7 +973,7 @@ router.post('/:ingresoId/items/:itemId/create-odoo', authenticate, requireRole('
 
         // Obtener datos del ingreso para calcular costo real
         const { rows: ingresoMeta } = await pool.query(
-            `SELECT COALESCE(s.default_discount, 0) AS default_discount,
+            `SELECT COALESCE(im.descuento_boleta, s.default_discount, 0) AS default_discount,
                     COALESCE(im.costo_envio, 0)    AS costo_envio,
                     COALESCE(im.total_monto, 0)    AS total_monto
              FROM ingreso_mercaderia im
@@ -1541,7 +1572,7 @@ router.post('/:ingresoId/generate-oc', authenticate, requireRole('admin'), async
 
     try {
         const { rows: [ingreso] } = await pool.query(
-            `SELECT im.*, s.prefix AS supplier_prefix, s.default_discount,
+            `SELECT im.*, s.prefix AS supplier_prefix, COALESCE(im.descuento_boleta, s.default_discount, 0) AS default_discount,
                     COALESCE(s.markup_neggo, 0)     AS markup_neggo,
                     COALESCE(s.markup_preventas, 0) AS markup_preventas
              FROM ingreso_mercaderia im
@@ -1667,7 +1698,7 @@ router.post('/:ingresoId/supplement-oc', authenticate, requireRole('admin'), asy
 
     try {
         const { rows: [ingreso] } = await pool.query(
-            `SELECT im.*, s.prefix AS supplier_prefix, s.default_discount
+            `SELECT im.*, s.prefix AS supplier_prefix, COALESCE(im.descuento_boleta, s.default_discount, 0) AS default_discount
              FROM ingreso_mercaderia im
              LEFT JOIN suppliers s ON s.id = im.supplier_id
              WHERE im.id = $1`,
@@ -1815,7 +1846,7 @@ router.post('/:ingresoId/supplement-neggo-oc', authenticate, requireRole('admin'
 
     try {
         const { rows: [ingreso] } = await pool.query(
-            `SELECT im.*, s.default_discount,
+            `SELECT im.*, COALESCE(im.descuento_boleta, s.default_discount, 0) AS default_discount,
                     COALESCE(s.markup_neggo, 0) AS markup_neggo
              FROM ingreso_mercaderia im
              LEFT JOIN suppliers s ON s.id = im.supplier_id
@@ -2794,7 +2825,7 @@ router.post('/:ingresoId/correct-oc', authenticate, requireRole('admin'), async 
 
     try {
         const { rows: [ingreso] } = await pool.query(
-            `SELECT im.*, s.default_discount, s.prefix AS supplier_prefix
+            `SELECT im.*, COALESCE(im.descuento_boleta, s.default_discount, 0) AS default_discount, s.prefix AS supplier_prefix
              FROM ingreso_mercaderia im
              LEFT JOIN suppliers s ON s.id = im.supplier_id
              WHERE im.id = $1 AND im.estado = 'confirmado'`,
