@@ -5,6 +5,7 @@ import api from '../api/client';
 import { getTokens } from '../theme/tokens';
 import { useDraggable } from '../hooks/useDraggable';
 import useIsMobile from '../hooks/useIsMobile';
+import CamaraFoto from '../components/common/CamaraFoto';
 import { useAuth } from '../context/AuthContext';
 import { textoReparto } from './admin/whatsappUtils';
 
@@ -769,7 +770,7 @@ function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactiv
     );
 
     const [photoError, setPhotoError] = useState(null);
-    const fileInputRef = useRef(null);
+    const [camaraAbierta, setCamaraAbierta] = useState(false);
 
     // Sube la foto (del proveedor o un archivo elegido) y refresca la imagen de Odoo
     const subirFoto = async (upload) => {
@@ -794,9 +795,8 @@ function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactiv
 
     const handleUploadPhoto = () => subirFoto(onUploadSupplierPhoto);
 
-    const handleFileChosen = (e) => {
-        const file = e.target.files?.[0];
-        e.target.value = ''; // permite volver a elegir el mismo archivo
+    // Foto sacada con la cámara o archivo elegido en la ventana de la cámara
+    const usarArchivo = (file) => {
         if (!file) return;
         if (file.size > 5 * 1024 * 1024) {
             setPhotoError('La foto no puede pesar más de 5MB');
@@ -806,6 +806,15 @@ function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactiv
     };
 
     const tieneFoto = !!item.odoo_has_image;
+    const puedeCargarFoto = !!onUploadPhoto && (item.odoo_company || 'neggo') === 'neggo';
+    const ventanaCamara = puedeCargarFoto && (
+        <CamaraFoto
+            open={camaraAbierta}
+            onClose={() => setCamaraAbierta(false)}
+            onFoto={usarArchivo}
+            titulo={tieneFoto ? 'Cambiar la foto en Odoo' : 'Cargar la foto en Odoo'}
+        />
+    );
     const fotoVinculo = onUsarFotoVinculo
         ? { usar: () => subirFoto(onUsarFotoVinculo), subiendo: uploadingPhoto, ok: photoOk, tiene: tieneFoto }
         : null;
@@ -1128,8 +1137,8 @@ function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactiv
                             </div>
                             {onUploadPhoto && (item.odoo_company || 'neggo') === 'neggo' && (
                                 <div style={{ display: 'flex', gap: 8 }}>
-                                    <input ref={fileInputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={handleFileChosen} style={{ display: 'none' }} />
-                                    <button type="button" onClick={() => fileInputRef.current?.click()} disabled={uploadingPhoto} style={tapStyle('blue')}>
+                                    {ventanaCamara}
+                                    <button type="button" onClick={() => setCamaraAbierta(true)} disabled={uploadingPhoto} style={tapStyle('blue')}>
                                         {uploadingPhoto ? '⏳' : photoOk ? '✅ Guardada' : tieneFoto ? '📷 Cambiar foto' : '📷 Cargar foto'}
                                     </button>
                                     {onPublishWhatsApp && tieneFoto && (
@@ -1306,7 +1315,17 @@ function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactiv
                                 style={{ width: '52px', height: '52px', objectFit: 'contain', borderRadius: '4px', border: `1px solid ${C.border}`, flexShrink: 0, backgroundColor: C.white }}
                             />
                         ) : (
-                            <div style={{ width: '52px', height: '52px', backgroundColor: '#EEE', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px', flexShrink: 0 }}>📷</div>
+                            isMatched && puedeCargarFoto ? (
+                                <button
+                                    type="button"
+                                    onClick={() => setCamaraAbierta(true)}
+                                    disabled={uploadingPhoto}
+                                    title="Sacar una foto con la cámara y cargarla en Odoo"
+                                    style={{ width: '52px', height: '52px', backgroundColor: C.infoBg, border: `1px dashed ${C.blue}`, borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px', flexShrink: 0, cursor: uploadingPhoto ? 'default' : 'pointer', padding: 0 }}
+                                >📷</button>
+                            ) : (
+                                <div style={{ width: '52px', height: '52px', backgroundColor: '#EEE', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px', flexShrink: 0 }}>📷</div>
+                            )
                         )}
 
                         <div style={{ flex: 1, minWidth: 0 }}>
@@ -1567,15 +1586,9 @@ function ItemCard({ item, ingreso, onItemUpdate, onReject, onReactivate, reactiv
                             <OdooImage odooId={item.odoo_product_id} version={photoVersion} />
                             {onUploadPhoto && (item.odoo_company || 'neggo') === 'neggo' && (
                                 <>
-                                    <input
-                                        ref={fileInputRef}
-                                        type="file"
-                                        accept="image/jpeg,image/png,image/webp"
-                                        onChange={handleFileChosen}
-                                        style={{ display: 'none' }}
-                                    />
+                                    {ventanaCamara}
                                     <button
-                                        onClick={() => fileInputRef.current?.click()}
+                                        onClick={() => setCamaraAbierta(true)}
                                         disabled={uploadingPhoto}
                                         title={tieneFoto ? 'Reemplazar la foto del producto en Odoo' : 'Cargar una foto al producto en Odoo'}
                                         style={{
