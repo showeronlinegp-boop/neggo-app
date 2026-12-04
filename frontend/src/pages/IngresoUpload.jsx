@@ -27,6 +27,8 @@ export default function IngresoUpload() {
     const [supplierId, setSupplierId] = useState('');
     const [comprobanteTipo, setComprobanteTipo] = useState('factura');
     const [comprobantNumero, setComprobantNumero] = useState('');
+    // Descuento propio de esta boleta; vacío = usa el general del proveedor
+    const [descuentoBoleta, setDescuentoBoleta] = useState('');
     const [suppliers, setSuppliers] = useState([]);
     const [loadingSuppliers, setLoadingSuppliers] = useState(true);
 
@@ -54,9 +56,13 @@ export default function IngresoUpload() {
     async function handleSubmit(e) {
         e.preventDefault(); setError(null);
         if (!file) { setError('Seleccioná un archivo CSV'); return; }
+        const dto = descuentoBoleta.trim().replace(',', '.');
+        if (dto !== '' && (!Number.isFinite(Number(dto)) || Number(dto) < 0 || Number(dto) > 100)) {
+            setError('El descuento de la boleta tiene que ser un % entre 0 y 100'); return;
+        }
         setLoading(true);
         try {
-            const result = await ingresoAPI.uploadCSV(file, supplierId, comprobanteTipo, comprobantNumero);
+            const result = await ingresoAPI.uploadCSV(file, supplierId, comprobanteTipo, comprobantNumero, dto);
             if (result.success) navigate(`/ingreso/${result.data.ingreso_id}`);
             else setError(result.error || 'Error al procesar CSV');
         } catch (err) { setError(err.message || 'Error de conexión'); }
@@ -125,7 +131,7 @@ export default function IngresoUpload() {
                         </select>
                         {selectedSupplier && (
                             <div style={{ display: 'flex', gap: t.space[6], marginTop: t.space[2], fontSize: t.font.size.xs, color: t.color.textMuted, fontFamily: t.font.family }}>
-                                <span>Descuento: <strong style={{ color: t.color.text }}>{selectedSupplier.default_discount || 0}%</strong></span>
+                                <span>Descuento del proveedor: <strong style={{ color: t.color.text }}>{selectedSupplier.default_discount || 0}%</strong></span>
                                 <span>Markup: <strong style={{ color: t.color.text }}>{selectedSupplier.markup_neggo || 0}%</strong></span>
                                 {!selectedSupplier.scraper_available && <span style={{ color: t.color.warn }}>Sin scraper</span>}
                             </div>
@@ -141,6 +147,25 @@ export default function IngresoUpload() {
                         <div>
                             <label style={labelStyle}>Número de comprobante</label>
                             <Input value={comprobantNumero} onChange={e => setComprobantNumero(e.target.value)} placeholder="Ej: F-001234" />
+                        </div>
+                    </div>
+
+                    {/* Descuento de la boleta: reemplaza al del proveedor solo en este ingreso */}
+                    <div style={{ marginBottom: t.space[6] }}>
+                        <label style={labelStyle}>Descuento de esta boleta (%)</label>
+                        <div style={{ maxWidth: 200 }}>
+                            <Input
+                                type="number"
+                                min="0"
+                                max="100"
+                                step="0.01"
+                                value={descuentoBoleta}
+                                onChange={e => setDescuentoBoleta(e.target.value)}
+                                placeholder={selectedSupplier ? `Usa el del proveedor (${selectedSupplier.default_discount || 0}%)` : 'Usa el del proveedor'}
+                            />
+                        </div>
+                        <div style={{ fontSize: t.font.size.xs, color: t.color.textMuted, marginTop: t.space[2], fontFamily: t.font.family }}>
+                            Si lo cargás, se usa en lugar del descuento general del proveedor, solo para esta boleta. Dejalo vacío para usar el del proveedor.
                         </div>
                     </div>
 
