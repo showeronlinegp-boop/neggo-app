@@ -1,14 +1,30 @@
+import { useState } from 'react';
 import { useTheme } from '../../theme/ThemeContext';
 import ProductThumb from './ProductThumb';
 import * as Icon from './icons';
+import CamaraFoto from './CamaraFoto';
 
 // Miniatura que abre la foto en grande; sin foto, si se puede, es el botón para cargarla
+// (con la cámara de la PC o eligiendo un archivo)
 export default function MiniaturaFoto({ p, size, onVerFoto, onSubirFoto, subiendoFoto }) {
     const { tokens: t } = useTheme();
+    const [camara, setCamara] = useState(false);
+    const subiendo = subiendoFoto === p.odoo_id;
+    const ventanaCamara = onSubirFoto && (
+        <CamaraFoto
+            open={camara}
+            onClose={() => setCamara(false)}
+            onFoto={file => onSubirFoto(p, file)}
+            titulo={p.image_url ? 'Cambiar la foto' : 'Cargar la foto'}
+        />
+    );
     if (!p.image_url && onSubirFoto) {
-        const subiendo = subiendoFoto === p.odoo_id;
         return (
-            <label
+            <>
+            <button
+                type="button"
+                onClick={() => setCamara(true)}
+                disabled={subiendo}
                 aria-label={`Cargar foto de ${p.name}`}
                 title="Cargar foto en Odoo"
                 style={{
@@ -16,7 +32,7 @@ export default function MiniaturaFoto({ p, size, onVerFoto, onSubirFoto, subiend
                     display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2,
                     borderRadius: t.radius.sm, border: `1px dashed ${t.color.borderStrong}`,
                     background: t.color.surface2, color: t.color.primary,
-                    cursor: subiendo ? 'default' : 'pointer', opacity: subiendo ? 0.6 : 1,
+                    cursor: subiendo ? 'default' : 'pointer', opacity: subiendo ? 0.6 : 1, padding: 0,
                     fontFamily: t.font.family, fontSize: 9, fontWeight: t.font.weight.semibold,
                 }}
             >
@@ -26,14 +42,9 @@ export default function MiniaturaFoto({ p, size, onVerFoto, onSubirFoto, subiend
                         {size >= 48 && <span>Foto</span>}
                     </>
                 )}
-                <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    disabled={subiendo}
-                    style={{ display: 'none' }}
-                    onChange={e => { onSubirFoto(p, e.target.files?.[0]); e.target.value = ''; }}
-                />
-            </label>
+            </button>
+            {ventanaCamara}
+            </>
         );
     }
     if (!p.image_url) return <ProductThumb imageUrl={p.image_url} size={size} />;
@@ -52,25 +63,22 @@ export default function MiniaturaFoto({ p, size, onVerFoto, onSubirFoto, subiend
                 <ProductThumb imageUrl={p.image_url} size={size} />
             </button>
             {onSubirFoto && (
-                <label
+                <button
+                    type="button"
+                    onClick={() => setCamara(true)}
+                    disabled={subiendo}
                     aria-label={`Cambiar foto de ${p.name}`}
                     title="Cambiar la foto en Odoo"
                     style={{
                         fontFamily: t.font.family, fontSize: 9, fontWeight: t.font.weight.semibold,
-                        color: t.color.primary, cursor: subiendoFoto === p.odoo_id ? 'default' : 'pointer',
-                        opacity: subiendoFoto === p.odoo_id ? 0.6 : 1,
+                        color: t.color.primary, cursor: subiendo ? 'default' : 'pointer',
+                        opacity: subiendo ? 0.6 : 1, padding: 0, border: 'none', background: 'none',
                     }}
                 >
-                    {subiendoFoto === p.odoo_id ? '…' : 'Cambiar'}
-                    <input
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        disabled={subiendoFoto === p.odoo_id}
-                        style={{ display: 'none' }}
-                        onChange={e => { onSubirFoto(p, e.target.files?.[0]); e.target.value = ''; }}
-                    />
-                </label>
+                    {subiendo ? '…' : 'Cambiar'}
+                </button>
             )}
+            {ventanaCamara}
         </div>
     );
 }
