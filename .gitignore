@@ -18,3 +18,4 @@ Thumbs.db
 # Config local de Claude Code (hook de push a master)
 .claude/settings.local.json
 .claude/hooks/master-push.log
+volumes/storage/red-local.json

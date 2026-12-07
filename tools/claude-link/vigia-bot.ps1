@@ -37,7 +37,26 @@ Add-Type -Namespace Neggo -Name Energia -MemberDefinition @'
 
 Log "Vigia iniciado (cada $Segundos s, sin suspension)"
 
+# IP de la red local (nota 290): el router la puede cambiar y desde otra PC o el celular hay que
+# entrar por esa IP. Se anota en volumes/storage/red-local.json (nginx la sirve en /storage) y el
+# menu de la app la muestra. Se toma la de la placa que tiene puerta de enlace (no las de WSL/Docker).
+$archivoRed = Join-Path $PSScriptRoot '..\..\volumes\storage\red-local.json'
+$ipAnotada = $null
+function Update-IpLocal {
+    $ip = Get-NetIPConfiguration -ErrorAction SilentlyContinue |
+        Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' } |
+        ForEach-Object { $_.IPv4Address.IPAddress } |
+        Where-Object { $_ -match '^\d{1,3}(\.\d{1,3}){3}$' -and $_ -notlike '169.254.*' } |
+        Select-Object -First 1
+    if (-not $ip -or $ip -eq $script:ipAnotada) { return }
+    $json = @{ ip = $ip; actualizado = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText($archivoRed, $json)
+    if ($script:ipAnotada) { Log "La IP de la red cambio: $($script:ipAnotada) -> $ip" } else { Log "IP de la red: $ip" }
+    $script:ipAnotada = $ip
+}
+
 while ($true) {
+    try { Update-IpLocal } catch { Log "Error al anotar la IP: $($_.Exception.Message)" }
     try {
         $contenedor = & $docker ps -q --filter 'label=com.docker.compose.project=neggo-app' --filter 'label=com.docker.compose.service=backend' 2>$null |
             Select-Object -First 1
