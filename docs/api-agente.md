@@ -230,6 +230,7 @@ Seguimiento por WhatsApp de los **posibles clientes** (`crm_leads`): contactos q
 
 **A quién se le escribe**
 - Solo a los celulares de la **zona**: `backend/config/leadsZona.json` (150 km de Pergamino). Va primero `prioridad_1` (Pergamino, Rojas, Junín, San Nicolás, Colón, Arrecifes y Venado Tuerto) y después `prioridad_2`. Para sumar una característica, se agrega ahí y se reinicia el backend.
+- **Foco**: las características de `foco` en `leadsZona.json` (hoy `2474`, Salto) van **antes que todos** en `GET /leads?para_hoy=true`: primero sus recordatorios y cierres, después sus presentaciones, y recién ahí el resto de la cola como siempre. El tope de 15 por día no cambia. Cada lead trae `zona.foco`. Para sacarlo, dejar `"foco": []` y reiniciar el backend.
 - **Nunca a los de Churn** (nos bloquearon o no quieren que los contactemos). El que le pide al bot que no le escriba **pasa a Churn**.
 - NRI = no les llegan las difusiones (no agendaron el número): entran.
 - **Nunca a los que entraron por el WhatsApp del negocio** (3.10.0, `source = 'whatsapp'`): escribieron o les escribió el equipo, así que ya los sigue una persona. No aparecen en `GET /leads` y la reserva da 409 `escribio_al_negocio`. Se cuentan en `excluidos.escribio_al_negocio` del resumen.

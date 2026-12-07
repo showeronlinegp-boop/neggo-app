@@ -405,6 +405,7 @@ router.get('/supplier', authenticate, async (req, res) => {
         match,
         available,
         sort = 'name',
+        vinculo,
         limit: rawLimit = '100',
         offset: rawOffset = '0'
     } = req.query;
@@ -431,6 +432,8 @@ router.get('/supplier', authenticate, async (req, res) => {
             conditions.push(`sp.source = $${idx++}`);
             params.push(source);
         }
+        // sin_neggo: todo menos las copias del catálogo de Odoo (nota 260)
+        if (source === 'sin_neggo') conditions.push(`sp.source IS DISTINCT FROM 'neggo'`);
 
         if (search && match === 'words') {
             // Cada palabra tiene que aparecer en el nombre o en el código, en cualquier orden
@@ -451,6 +454,27 @@ router.get('/supplier', authenticate, async (req, res) => {
             conditions.push(`sp.available = $${idx++}`);
             params.push(available === 'true');
         }
+
+        // en_reposicion lee columnas de la migración 070
+        await require('../services/reposicionService').asegurarNuevos();
+
+        // Vínculo confirmado a alguna empresa (nota 253): vinculado | sin
+        const VINCULO_CONFIRMADO = `EXISTS (SELECT 1 FROM product_mappings pmf
+            WHERE pmf.supplier_product_id = sp.id AND pmf.estado = 'confirmado')`;
+        if (vinculo === 'vinculado') conditions.push(VINCULO_CONFIRMADO);
+        if (vinculo === 'sin') conditions.push(`NOT ${VINCULO_CONFIRMADO}`);
+        // Abierto en Reposición (nota 256): mismo criterio que la columna en_reposicion
+        // (dos EXISTS separados: con OR adentro Postgres no usa índices y tarda segundos)
+        const EN_REPOSICION = `(EXISTS (SELECT 1 FROM reposicion_items rif
+                WHERE rif.supplier_product_id = sp.id AND rif.company = 'neggo'
+                  AND rif.estado IN ('pendiente', 'encargado'))
+            OR EXISTS (SELECT 1 FROM product_mappings pmr
+                JOIN reposicion_items rif ON rif.odoo_id = pmr.odoo_product_id
+                 AND rif.company = 'neggo' AND rif.estado IN ('pendiente', 'encargado')
+                WHERE pmr.supplier_product_id = sp.id
+                  AND pmr.odoo_company = 'neggo' AND pmr.estado = 'confirmado'))`;
+        if (vinculo === 'en_reposicion') conditions.push(EN_REPOSICION);
+        if (vinculo === 'vinculado_fuera') conditions.push(VINCULO_CONFIRMADO, `NOT ${EN_REPOSICION}`);
 
         const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
@@ -478,7 +502,21 @@ router.get('/supplier', authenticate, async (req, res) => {
                     WHEN sp.source = 'neggo' THEN
                         ROUND(sp.raw_price * (1 + COALESCE(scr.markup_preventas_override, s.markup_preventas, 0) / 100), 2)
                     ELSE ROUND(sp.raw_price * 1.015 * (1 + COALESCE(scr.markup_preventas_override, s.markup_preventas, 0) / 100), 2)
-                END AS precio_preventas
+                END AS precio_preventas,
+                -- Vínculo con el catálogo (nota 253): confirmado gana a sugerido
+                (SELECT CASE WHEN bool_or(pm.estado = 'confirmado') THEN 'vinculado'
+                             WHEN bool_or(pm.estado = 'sugerido') THEN 'sugerido' END
+                 FROM product_mappings pm WHERE pm.supplier_product_id = sp.id) AS vinculo,
+                -- Si ya está en Reposición (como nuevo o por el producto de Neggo vinculado)
+                (SELECT json_build_object('estado', ri.estado, 'qty', ri.qty_decidida)
+                 FROM reposicion_items ri
+                 WHERE ri.company = 'neggo' AND ri.estado IN ('pendiente', 'encargado')
+                   AND (ri.supplier_product_id = sp.id
+                        OR ri.odoo_id IN (SELECT pmr.odoo_product_id FROM product_mappings pmr
+                                          WHERE pmr.supplier_product_id = sp.id
+                                            AND pmr.odoo_company = 'neggo' AND pmr.estado = 'confirmado'))
+                 ORDER BY (ri.supplier_product_id IS NOT DISTINCT FROM sp.id) DESC
+                 LIMIT 1) AS en_reposicion
              FROM supplier_products sp
              JOIN suppliers s ON sp.supplier_id = s.id
              LEFT JOIN supplier_category_rules scr

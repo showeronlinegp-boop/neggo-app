@@ -68,6 +68,7 @@ app.use('/api/scraping', require('./routes/scraping'));
 
 // Agente 03: Integración Odoo — productos cache y sync
 app.use('/api/products', require('./routes/products'));
+app.use('/api/precios-masivos', require('./routes/preciosMasivos'));
 
 // Agente 06: Mappings y alertas
 app.use('/api/mappings', require('./routes/productMappings'));
@@ -95,6 +96,9 @@ app.use('/api/reposicion', require('./routes/reposicion'));
 
 // Encargues a cotizar: lo que no tenemos y un contacto de Chats pidió averiguar (nota 248)
 app.use('/api/encargues-cotizar', require('./routes/encarguesCotizar'));
+
+// Garantías de clientes (módulo RMA, docs/plan-rma.md)
+app.use('/api/rma', require('./routes/rma'));
 
 // Armado y control de pedidos (2-step en la app; Odoo al saldar)
 app.use('/api/pedido-envios', require('./routes/pedidoEnvios'));

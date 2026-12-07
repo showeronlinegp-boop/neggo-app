@@ -476,6 +476,43 @@ async function testQueue(pool) {
     assert.strictEqual(afterLimit.action, 'enviado');
     assert.strictEqual((await stateOf(pool, limited.batch.id))[0].status, 'enviado');
 
+    // WhatsApp desconectado (Connection Closed): no gasta intentos, frena 5 min y avisa el motivo.
+    const cortado = await queue.createBatch(pool, {
+        company: 'preventas',
+        groupJid: '120363001@g.us',
+        products: [oneStatus],
+        intervalSeconds: 90,
+        scheduledAt: '2020-01-08T09:00',
+        now: arT('2020-01-08T09:00'),
+    });
+    const tCorte = new Date('2020-01-08T03:00:00.000Z');
+    await pool.query('UPDATE whatsapp_messages SET scheduled_at = $2, deadline_at = NULL WHERE batch_id = $1', [cortado.batch.id, tCorte]); await pool.query('UPDATE whatsapp_batches SET scheduled_at = $2 WHERE id = $1', [cortado.batch.id, tCorte]);
+    const senderCortado = {
+        loadImage: async () => ({ base64: FAKE_JPEG, mimetype: 'image/jpeg' }),
+        sendImage: async () => { throw new Error('Evolution API 500: Error: Connection Closed'); },
+    };
+    let tProbe = tCorte;
+    for (let i = 0; i < 4; i += 1) {
+        const r = await queue.tick(pool, senderCortado, tProbe);
+        assert.strictEqual(r.action, 'desconectado');
+        const [m] = await stateOf(pool, cortado.batch.id);
+        assert.strictEqual(m.status, 'pendiente');
+        assert.strictEqual(m.attempts, 0);
+        const info = await queue.getBusyInfo(pool, tProbe);
+        assert.strictEqual(info.motivo, 'desconectado');
+        assert.ok(Math.abs(info.until.getTime() - (tProbe.getTime() + 5 * 60_000)) < 5_000);
+        assert.strictEqual((await queue.tick(pool, senderOk(), new Date(tProbe.getTime() + 4 * 60_000))).action, 'idle');
+        // El reparto la reacomoda desde que se libera (dentro de la ventana de 9 a 18).
+        const { rows: [sig] } = await pool.query('SELECT scheduled_at FROM whatsapp_messages WHERE batch_id = $1', [cortado.batch.id]);
+        assert.ok(new Date(sig.scheduled_at).getTime() >= info.until.getTime());
+        tProbe = new Date(new Date(sig.scheduled_at).getTime() + 1_000);
+    }
+    const reconectado = await queue.tick(pool, senderOk(), tProbe);
+    assert.strictEqual(reconectado.action, 'enviado');
+    assert.strictEqual((await stateOf(pool, cortado.batch.id))[0].status, 'enviado');
+    assert.ok(queue.isDisconnectedError(new Error('Evolution API 500: Error: Connection Closed')));
+    assert.ok(!queue.isDisconnectedError(new Error('Evolution API 400: Error: rate-overlimit')));
+
     const stuckStatus = await queue.createBatch(pool, {
         company: 'preventas',
         destino: 'estado',

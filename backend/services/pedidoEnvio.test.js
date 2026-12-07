@@ -8,6 +8,7 @@ const {
     tabDeEstado,
     normalizarCode,
     itemPorCodigo,
+    itemParaEscaneo,
     previewSaldar,
     qtyCampoDeFase,
     topeDeFase,
@@ -21,6 +22,7 @@ const {
     qtyDesdeMoves,
     fuentesDeQty,
     planIgualar,
+    controladoSinEntregar,
     esLineaEnvio,
     esCotizacionParaArmar,
     odooNecesitaConfirmar,
@@ -88,6 +90,14 @@ function testListado() {
     const conPagados = condicionesListado({ companies, incluirPagados: true });
     assert.ok(conPagados.where.includes('(e.cotizacion_enviada_at IS NULL OR e.pago_recibido_at IS NOT NULL)'));
 
+    // Nota 277: Facturados muestra justo lo que Pedidos esconde (factura o POS), con búsqueda
+    const facturados = condicionesListado({ companies, solapa: 'facturados', q: 'S04' });
+    assert.deepStrictEqual(facturados.params, [companies, '%S04%']);
+    assert.ok(facturados.where.some((w) => w.startsWith('(COALESCE(e.invoice_status') && w.includes('odoo_pos_count')));
+    assert.ok(!facturados.where.some((w) => w.startsWith('NOT ')));
+    assert.ok(!facturados.where.some((w) => w.includes('cotizacion_enviada_at')));
+    assert.ok(!ordenListado('nuevos', 'facturados').includes("x.estado = 'saldado'"));
+
     // Días inválidos no filtran
     assert.strictEqual(condicionesListado({ companies, dias: 'x' }).params.length, 1);
 
@@ -151,6 +161,11 @@ function testFaseQty() {
     assert.strictEqual(topeDeFase({ qty_pedida: 1, qty_armada: 0 }, 'controlando', true), 0);
     assert.strictEqual(topeDeFase(it, 'controlando', false), 3);
     assert.strictEqual(topeDeFase(it, 'armando', true), 3);
+    // Nota 294: lo armado de más (pedido 1, armado 20) se controla entero
+    const extra = { qty_pedida: 1, qty_armada: 20 };
+    assert.strictEqual(topeDeFase(extra, 'controlando', true), 20);
+    assert.strictEqual(topeDeFase(extra, 'controlando', false), 20);
+    assert.strictEqual(topeDeFase(extra, 'armando', true), 1);
 }
 
 function item(over = {}) {
@@ -1164,6 +1179,70 @@ testCotizacionParaArmar();
 testEtapaDesdeEnviosOdoo();
 testQtyDesdeMoves();
 testReabiertoPorProductosNuevos();
+// Nota 297 (S04740): el cable estaba en 2 líneas (1 y 2). Se armaron 2 en la de 2; la de 1 no se
+// armó y su move se canceló. La app le copiaba los 2 por producto, el control se cargó ahí y al
+// saldar la entrega salió sin cable y la orden lo sacó: mercadería sin cobrar.
+function testNota297ProductoRepetido() {
+    const items = [
+        { id: 1, odoo_line_id: 84027, odoo_product_id: 500, qty_pedida: 1 },
+        { id: 2, odoo_line_id: 84028, odoo_product_id: 500, qty_pedida: 2 },
+    ];
+    const rec = [
+        { sale_line_id: 84027, product_id: 500, quantity: 0, state: 'cancel' },
+        { sale_line_id: 84028, product_id: 500, quantity: 2, state: 'done' },
+    ];
+    // Cada línea lee lo suyo: la de 1 queda en 0, no hereda los 2 de la otra
+    assert.deepStrictEqual(qtyDesdeMoves(items, rec).map((x) => [x.id, x.qty]), [[1, 0], [2, 2]]);
+
+    // Si igual se controló en la otra línea, la entrega lo saca por la línea del producto
+    const salida = planQtyMovesArmado(
+        [{ id: 9, sale_line_id: 84028, product_id: 500, product_uom_qty: 2, state: 'assigned' }],
+        [
+            { odoo_line_id: 84027, odoo_product_id: 500, qty_pedida: 1, qty_controlada: 2 },
+            { odoo_line_id: 84028, odoo_product_id: 500, qty_pedida: 2, qty_controlada: 0 },
+        ],
+        'qty_controlada'
+    );
+    assert.deepStrictEqual(salida.writes.map((w) => [w.id, w.quantity]), [[9, 2]]);
+    assert.strictEqual(salida.sobrantes.length, 0);
+
+    // Lo controlado de un producto sin línea en la entrega queda como sobrante (saldar frena)
+    const sinLinea = planQtyMovesArmado(
+        [{ id: 9, sale_line_id: 84028, product_id: 500, product_uom_qty: 2, state: 'assigned' }],
+        [{ odoo_line_id: 84086, odoo_product_id: 600, product_name: 'Cordón 60', qty_pedida: 1, qty_controlada: 1 }],
+        'qty_controlada'
+    );
+    assert.deepStrictEqual(sinLinea.sobrantes.map((s) => [s.product_id, s.qty]), [[600, 1]]);
+
+    // Escaneo: va a la línea que tiene lugar, no a la primera
+    const tope = (it) => Math.max(0, Number(it.qty_armada) || 0);
+    const conArmado = [
+        { id: 1, internal_ref: 'CAB', qty_armada: 0, qty_controlada: 0 },
+        { id: 2, internal_ref: 'CAB', qty_armada: 2, qty_controlada: 0 },
+    ];
+    assert.strictEqual(itemParaEscaneo(conArmado, 'CAB', 'qty_controlada', tope).id, 2);
+    conArmado[1].qty_controlada = 2;
+    assert.strictEqual(itemParaEscaneo(conArmado, 'CAB', 'qty_controlada', tope).id, 2);
+    assert.strictEqual(itemParaEscaneo(conArmado, 'NADA', 'qty_controlada', tope), null);
+
+    // Saldar no iguala si lo controlado no figura entregado en Odoo
+    const odoo = { lines: [
+        { id: 84028, product_id: 500, product_name: 'Cable', quantity: 2, qty_delivered: 0 },
+        { id: 84086, product_id: 600, product_name: 'Cordón 60', quantity: 1, qty_delivered: 0 },
+        { id: 84018, product_id: 700, product_name: 'Cucharita', quantity: 1, qty_delivered: 1 },
+    ] };
+    const faltan = controladoSinEntregar([
+        { odoo_product_id: 500, product_name: 'Cable', qty_controlada: 1 },
+        { odoo_product_id: 500, product_name: 'Cable', qty_controlada: 1 },
+        { odoo_product_id: 600, product_name: 'Cordón 60', qty_controlada: 1 },
+        { odoo_product_id: 700, product_name: 'Cucharita', qty_controlada: 1 },
+    ], odoo);
+    assert.deepStrictEqual(faltan.map((f) => [f.product_id, f.controlada, f.entregada]), [[500, 2, 0], [600, 1, 0]]);
+    // Lo no controlado sí puede ir a pendientes
+    assert.deepStrictEqual(controladoSinEntregar([{ odoo_product_id: 500, qty_controlada: 0 }], odoo), []);
+}
+
+testNota297ProductoRepetido();
 testRearmarSoloLoQueFalta();
 testFuentesDeQty();
 testPlanIgualar();

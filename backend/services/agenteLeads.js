@@ -60,6 +60,46 @@ function cargarZona(cfg = require('../config/leadsZona.json')) {
 
 const ZONA = cargarZona();
 
+/** Mapa nacional de config/caracteristicasAr.json: característica → localidad cabecera. */
+function cargarCaracteristicas(cfg = require('../config/caracteristicasAr.json')) {
+    const out = new Map();
+    for (const [prefijo, localidad] of Object.entries(cfg.caracteristicas || {})) {
+        if (/^\d{2,4}$/.test(prefijo) && localidad) out.set(prefijo, localidad);
+    }
+    return out;
+}
+
+const CARACTERISTICAS_AR = cargarCaracteristicas();
+
+/**
+ * Localidad de un celular por su característica: primero la zona del bot y, si no está ahí,
+ * el mapa nacional. Las características no se pisan entre sí: se busca de la más larga a la
+ * más corta. null si el número no es de 10 dígitos o la característica no está en ningún mapa.
+ */
+function localidadPorCaracteristica(phoneKey, { zona = ZONA, nacional = CARACTERISTICAS_AR } = {}) {
+    const d = String(phoneKey || '');
+    if (!/^\d{10}$/.test(d)) return null;
+    const hit = zonaDe(d, zona);
+    if (hit && hit.localidad) return hit.localidad;
+    for (const len of [4, 3, 2]) {
+        const loc = nacional.get(d.slice(0, len));
+        if (loc) return loc;
+    }
+    return null;
+}
+
+/** Foco de config/leadsZona.json: características que van antes que todas en la cola del día. */
+function cargarFoco(cfg = require('../config/leadsZona.json')) {
+    return new Set((Array.isArray(cfg.foco) ? cfg.foco : []).map(String).filter((p) => /^\d{2,4}$/.test(p)));
+}
+
+const FOCO = cargarFoco();
+
+/** true si la zona (de zonaLead) es de una característica en foco. */
+function enFoco(zona, foco = FOCO) {
+    return Boolean(zona && zona.caracteristica && foco.has(zona.caracteristica));
+}
+
 /**
  * Zona de un celular (característica + número, 10 dígitos): { prioridad, localidad, caracteristica }
  * o null si está fuera de la zona. Las características argentinas no se pisan entre sí, así que
@@ -100,12 +140,13 @@ function zonaLead({ phoneKey, origen = 'agenda', ciudad = null, zona = ZONA }) {
 
 /**
  * Ciudad de un alta manual: la del body gana siempre; si no, la localidad del mapa de zona
- * (2477 → Pergamino). { ciudad, inferida }: inferida=false si no se pudo (ciudad null).
+ * (2477 → Pergamino) o, fuera de la zona, la del mapa nacional (381 → San Miguel de Tucumán).
+ * { ciudad, inferida }: inferida=false si no se pudo (ciudad null).
  */
-function ciudadAlta({ ciudad, phoneKey, zona = ZONA }) {
+function ciudadAlta({ ciudad, phoneKey, zona = ZONA, nacional = CARACTERISTICAS_AR }) {
     if (ciudad) return { ciudad, inferida: true };
-    const hit = zonaDe(phoneKey, zona);
-    if (hit && hit.localidad) return { ciudad: hit.localidad, inferida: true };
+    const localidad = localidadPorCaracteristica(phoneKey, { zona, nacional });
+    if (localidad) return { ciudad: localidad, inferida: true };
     return { ciudad: null, inferida: false };
 }
 
@@ -192,11 +233,15 @@ function estadoBot({ phoneKey, estadoAgenda = null, noContactar = false, enOdoo 
 }
 
 /**
- * Orden de la cola: primero los seguimientos (recordatorio y cierre, el más atrasado primero),
+ * Orden de la cola: antes que nada los de la característica en foco (leadsZona.json, zona.foco);
+ * dentro de cada grupo, primero los seguimientos (recordatorio y cierre, el más atrasado primero),
  * después las presentaciones: zona (prioridad 1 antes que 2), estado de la agenda, con nombre
  * antes que sin nombre, y por id para que sea estable.
  */
 function compararCola(a, b) {
+    const focoA = a.zona && a.zona.foco ? 0 : 1;
+    const focoB = b.zona && b.zona.foco ? 0 : 1;
+    if (focoA !== focoB) return focoA - focoB;
     const seguimientoA = a.toca_hoy && a.toca_hoy !== 'presentacion' ? 0 : 1;
     const seguimientoB = b.toca_hoy && b.toca_hoy !== 'presentacion' ? 0 : 1;
     if (seguimientoA !== seguimientoB) return seguimientoA - seguimientoB;
@@ -299,9 +344,13 @@ module.exports = {
     cargarZona,
     zonaDe,
     zonaLead,
+    cargarFoco,
+    enFoco,
     caracteristicaDe,
     origenDe,
     ciudadAlta,
+    localidadPorCaracteristica,
+    cargarCaracteristicas,
     motivoExcluido,
     estadoBot,
     topeDiario,

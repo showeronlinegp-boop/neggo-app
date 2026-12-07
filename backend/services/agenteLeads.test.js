@@ -88,6 +88,26 @@ test('cola: seguimientos primero, después zona 1, estado y con nombre', () => {
     assert.deepStrictEqual(cola.map((x) => x.id), [6, 5, 4, 3, 2, 1]);
 });
 
+test('cola: la característica en foco va antes que todo (seguimientos y presentaciones)', () => {
+    const z1 = { prioridad: 1, caracteristica: '2477' };
+    const salto = { prioridad: 2, caracteristica: '2474', foco: true };
+    const cola = [
+        { id: 1, toca_hoy: 'cierre', desde: '2026-10-30', zona: z1 },
+        { id: 2, toca_hoy: 'presentacion', zona: z1, nombre: 'A', sumado_por_equipo: '2026-11-23T12:00:00.000Z' },
+        { id: 3, toca_hoy: 'presentacion', zona: salto, nombre: null },
+        { id: 4, toca_hoy: 'recordatorio', desde: '2026-11-10', zona: salto },
+    ].sort(L.compararCola);
+    assert.deepStrictEqual(cola.map((x) => x.id), [4, 3, 1, 2]);
+});
+
+test('foco: sale de leadsZona.json (Salto) y se ignora lo que no es característica', () => {
+    assert.strictEqual(L.enFoco(L.zonaDe('2474123456')), true);
+    assert.strictEqual(L.enFoco(L.zonaDe('2477123456')), false);
+    assert.strictEqual(L.enFoco(null), false);
+    assert.deepStrictEqual([...L.cargarFoco({ foco: ['2474', 'x', 341] })], ['2474', '341']);
+    assert.strictEqual(L.cargarFoco({}).size, 0);
+});
+
 test('resultado: no_contactar y ya_en_odoo no se pisan; sin_respuesta sí', () => {
     assert.strictEqual(L.errorResultado(null, 'interesado'), null);
     assert.strictEqual(L.errorResultado('sin_respuesta', 'interesado'), null);
@@ -159,11 +179,26 @@ test('zonaLead: en el mapa igual que siempre; manual fuera del mapa = prioridad 
     assert.strictEqual(L.zonaLead({ phoneKey: '3815123456', origen: 'agenda' }), null);
 });
 
-test('ciudad del alta: la del body gana; si no, el mapa; si no, null', () => {
+test('ciudad del alta: la del body gana; si no, la zona; si no, el mapa nacional; si no, null', () => {
     assert.deepStrictEqual(L.ciudadAlta({ ciudad: null, phoneKey: '2477632211' }), { ciudad: 'Pergamino', inferida: true });
     assert.deepStrictEqual(L.ciudadAlta({ ciudad: 'Rojas', phoneKey: '2477632211' }), { ciudad: 'Rojas', inferida: true });
     assert.deepStrictEqual(L.ciudadAlta({ ciudad: null, phoneKey: '3415123456' }), { ciudad: 'Rosario', inferida: true });
-    assert.deepStrictEqual(L.ciudadAlta({ ciudad: null, phoneKey: '1123456789' }), { ciudad: null, inferida: false });
+    assert.deepStrictEqual(L.ciudadAlta({ ciudad: null, phoneKey: '3815123456' }), { ciudad: 'San Miguel de Tucumán', inferida: true });
+    assert.deepStrictEqual(L.ciudadAlta({ ciudad: null, phoneKey: '1123456789' }), { ciudad: 'Buenos Aires (AMBA)', inferida: true });
+    assert.deepStrictEqual(L.ciudadAlta({ ciudad: null, phoneKey: '9999123456' }), { ciudad: null, inferida: false });
+});
+
+test('localidad por característica: zona primero, después el mapa nacional de la más larga a la más corta', () => {
+    assert.strictEqual(L.localidadPorCaracteristica('2478123456'), 'Arrecifes / Capitán Sarmiento');
+    assert.strictEqual(L.localidadPorCaracteristica('2284123456'), 'Olavarría');
+    assert.strictEqual(L.localidadPorCaracteristica('2202123456'), 'González Catán');
+    assert.strictEqual(L.localidadPorCaracteristica('2201234567'), 'Merlo');
+    assert.strictEqual(L.localidadPorCaracteristica('2995123456'), 'Neuquén');
+    // Concordia y Santiago del Estero tienen números locales que empiezan con 4 y 5
+    assert.strictEqual(L.localidadPorCaracteristica('3454123456'), 'Concordia');
+    assert.strictEqual(L.localidadPorCaracteristica('3855123456'), 'Santiago del Estero');
+    assert.strictEqual(L.localidadPorCaracteristica('12345'), null);
+    assert.strictEqual(L.localidadPorCaracteristica(null), null);
 });
 
 test('cola: un manual fuera del mapa va con las presentaciones de prioridad 2', () => {

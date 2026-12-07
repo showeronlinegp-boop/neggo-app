@@ -19,11 +19,14 @@
 // POST   /api/reposicion/sync-ventas                 — fuerza sync de ventas
 // GET    /api/reposicion/precios                     — proveedores de la cola y hace cuánto se scrapearon
 // POST   /api/reposicion/precios/actualizar          — { supplier_ids? } encola los scrapers viejos (admin)
+// POST   /api/reposicion/proveedor-principal         — { odoo_ids, proveedor } lo carga en Odoo Neggo (admin, nota 254)
 // PATCH  /api/reposicion/:id                         — { estado, qty_decidida?, nota? }
 // DELETE /api/reposicion/producto/:odooId            — saca de la cola un pendiente marcado por error
 // POST   /api/reposicion/foto/:odooId                — multipart "image": carga la foto en Odoo (admin)
 // GET    /api/reposicion/propuestas                  — pedidos propuestos por proveedor (motor, solo lectura)
 // POST   /api/reposicion/propuestas/aprobar          — { proveedor, solver?, renglones } guarda y pasa a encargado
+// GET    /api/reposicion/encargo?supplier_product_id= — si ese producto de proveedor ya está en la cola (nota 253)
+// POST   /api/reposicion/encargar                    — { supplier_product_id, cantidad } lo suma a Pendientes (nota 253)
 
 const express = require('express');
 const router = express.Router();
@@ -225,6 +228,31 @@ router.post('/', async (req, res) => {
     }
 });
 
+// Encargar desde Productos (nota 253): vinculado a Neggo o nuevo
+router.get('/encargo', async (req, res) => {
+    const spId = parseInt(req.query.supplier_product_id, 10);
+    if (!Number.isInteger(spId)) return fail(res, 'supplier_product_id es requerido', 400);
+    try {
+        return ok(res, await reposicion.estadoEncargo(spId));
+    } catch (err) {
+        if (!err.statusCode) console.error('❌ Error leyendo el encargo:', err.message);
+        return fail(res, err.message, err.statusCode || 500);
+    }
+});
+
+router.post('/encargar', async (req, res) => {
+    const spId = parseInt(req.body.supplier_product_id, 10);
+    if (!Number.isInteger(spId)) return fail(res, 'supplier_product_id es requerido', 400);
+    try {
+        const r = await reposicion.encargarDesdeProveedor(spId, req.body.cantidad, req.user.id);
+        console.log(`✅ Reposición: "${r.item.name}" × ${r.item.qty_decidida} ${r.accion} desde Productos${r.item.es_nuevo ? ' (nuevo)' : ''} por usuario ${req.user.id}`);
+        return ok(res, r, r.accion === 'agregado' ? 201 : 200);
+    } catch (err) {
+        if (!err.statusCode) console.error('❌ Error encargando desde Productos:', err.message);
+        return fail(res, err.message, err.statusCode || 500);
+    }
+});
+
 router.post('/archivar', async (req, res) => {
     const odooId = parseInt(req.body.odoo_id, 10);
     if (!Number.isInteger(odooId)) return fail(res, 'odoo_id es requerido', 400);
@@ -353,6 +381,17 @@ router.post('/precios/actualizar', requireRole('admin'), async (req, res) => {
         return ok(res, await preciosFrescos.actualizar(req.user.id, { supplierIds: ids }));
     } catch (err) {
         console.error('❌ Error encolando precios frescos:', err.message);
+        return fail(res, err.message, err.statusCode || 500);
+    }
+});
+
+// Los «Sin proveedor» de Armar pedido: el elegido queda como principal en Odoo Neggo (nota 254)
+router.post('/proveedor-principal', requireRole('admin'), async (req, res) => {
+    try {
+        const { asignarProveedorALote } = require('../services/proveedorPrincipalService');
+        return ok(res, await asignarProveedorALote(req.body.odoo_ids, req.body.proveedor));
+    } catch (err) {
+        if (!err.statusCode) console.error('❌ Error asignando proveedor desde reposición:', err.message);
         return fail(res, err.message, err.statusCode || 500);
     }
 });

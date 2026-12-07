@@ -37,14 +37,19 @@ function calculatePrices(supplierProduct, supplier, categoryRule, company) {
 
     const FLETE = esNeggo ? 0 : 0.015;
     const cost      = rawPrice * (1 - discount / 100 + FLETE);
-    const salePrice = rawPrice * (1 + FLETE) * (1 + markup / 100);
+    // Neggo: el markup va sobre el costo, como en Odoo (venta = costo × markup, nota 263).
+    // Preventas: sobre la lista del proveedor (business-rules)
+    const salePrice = company === 'neggo'
+        ? cost * (1 + markup / 100)
+        : rawPrice * (1 + FLETE) * (1 + markup / 100);
 
     return {
         raw_price: rawPrice,
         discount_pct: discount,
         markup_pct: markup,
         cost: Math.round(cost * 100) / 100,
-        sale_price: Math.ceil(salePrice),
+        // −1e-9: que un 1281,0000001 de coma flotante no suba a 1282
+        sale_price: Math.ceil(salePrice - 1e-9),
         company
     };
 }

@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const pool = require('../config/database');
 const odooService = require('./odooService');
-const { ofertasPorProducto } = require('./tablaMaestraService');
+const { ofertasPorProducto, resumirOfertas } = require('./tablaMaestraService');
 
 const SCHEMA_029 = fs.readFileSync(
     path.join(__dirname, '..', 'sql', 'migrations', '029_reposicion.sql'), 'utf8'
@@ -26,9 +26,15 @@ const SCHEMA_031 = fs.readFileSync(
 const SCHEMA_033 = fs.readFileSync(
     path.join(__dirname, '..', 'sql', 'migrations', '033_reposicion_ordenes.sql'), 'utf8'
 );
+const SCHEMA_070 = fs.readFileSync(
+    path.join(__dirname, '..', 'sql', 'migrations', '070_reposicion_nuevos.sql'), 'utf8'
+);
 
 const NO_REPONER_SQL = `LOWER(TRIM(COALESCE(opc.vendor_name, ''))) = 'liquidar'`;
 const VENDOR_SQL = `COALESCE(NULLIF(TRIM(opc.vendor_name), ''), 'Sin proveedor')`;
+// Proveedor de un ítem de la cola: el de Odoo; si es nuevo (sin producto en Odoo), el del
+// proveedor desde el que se encargó (nota 253)
+const VENDOR_ITEM_SQL = `COALESCE(NULLIF(TRIM(opc.vendor_name), ''), NULLIF(TRIM(ri.nuevo_proveedor), ''), 'Sin proveedor')`;
 const TOP_VENDIDOS = 20;
 const MAX_ACTIVOS = 200;
 const MAX_ARCHIVADOS = 100;
@@ -84,6 +90,21 @@ async function ensureSchema(db = pool) {
     await db.query(SCHEMA_030);
     await db.query(SCHEMA_031);
     await db.query(SCHEMA_033);
+    await db.query(SCHEMA_070);
+    schema070 = Promise.resolve();
+}
+
+// La 070 se asegura una vez por proceso antes de leer o escribir ítems nuevos:
+// ensureSchema completo solo lo corre el sync de ventas y la cola puede leerse antes.
+let schema070 = null;
+function asegurarNuevos(db = pool) {
+    if (!schema070) {
+        schema070 = db.query(SCHEMA_070).then(() => undefined).catch((err) => {
+            schema070 = null;
+            throw err;
+        });
+    }
+    return schema070;
 }
 
 function httpError(message, statusCode) {
@@ -220,6 +241,7 @@ const INGRESO_LATERAL = `
  * 'repuesto' y quedan en Resueltos con el link al ingreso. Se corre antes de listar o contar.
  */
 async function cerrarLlegados(db = pool) {
+    await adoptarVinculados(db);
     const { rowCount } = await db.query(
         `UPDATE reposicion_items ri
          SET estado = 'repuesto', resolved_at = NOW(), resolved_by = NULL
@@ -232,15 +254,72 @@ async function cerrarLlegados(db = pool) {
     return rowCount;
 }
 
+/**
+ * Un nuevo (encargado desde Productos sin estar en Neggo) que ya se vinculó a Neggo pasa
+ * a ser el producto de Odoo (nota 253). Si ese producto ya estaba abierto en la cola, se
+ * queda el que estaba con la cantidad mayor y el nuevo se cierra como descartado.
+ */
+async function adoptarVinculados(db = pool) {
+    await asegurarNuevos(db);
+    const { rows } = await db.query(
+        `SELECT DISTINCT ON (ri.id) ri.id, ri.qty_decidida, pm.odoo_product_id AS odoo_id, opc.name
+         FROM reposicion_items ri
+         JOIN product_mappings pm ON pm.supplier_product_id = ri.supplier_product_id
+          AND pm.odoo_company = 'neggo' AND pm.estado = 'confirmado'
+         JOIN odoo_products_cache opc ON opc.odoo_id = pm.odoo_product_id AND opc.company = 'neggo'
+         WHERE ri.odoo_id IS NULL AND ri.company = 'neggo'
+           AND ri.estado = ANY($1::text[])
+         ORDER BY ri.id, opc.active DESC, pm.id DESC`,
+        [ESTADOS_ABIERTOS]
+    );
+    let adoptados = 0;
+    for (const r of rows) {
+        const { rows: [abierto] } = await db.query(
+            `SELECT id FROM reposicion_items
+             WHERE company = 'neggo' AND odoo_id = $1 AND estado = ANY($2::text[])`,
+            [r.odoo_id, ESTADOS_ABIERTOS]
+        );
+        if (abierto) {
+            await db.query(
+                `UPDATE reposicion_items
+                 SET qty_decidida = GREATEST(COALESCE(qty_decidida, 0), COALESCE($2::int, 0))
+                 WHERE id = $1 AND $2::int IS NOT NULL`,
+                [abierto.id, r.qty_decidida]
+            );
+            await db.query(
+                `UPDATE reposicion_items
+                 SET estado = 'descartado', resolved_at = NOW(), resolved_by = NULL,
+                     nota = CONCAT_WS(' · ', NULLIF(nota, ''), 'Unido a ' || $2::text)
+                 WHERE id = $1`,
+                [r.id, r.name || `Odoo ${r.odoo_id}`]
+            );
+        } else {
+            await db.query(
+                `UPDATE reposicion_items SET odoo_id = $2 WHERE id = $1 AND odoo_id IS NULL`,
+                [r.id, r.odoo_id]
+            );
+        }
+        adoptados += 1;
+    }
+    if (adoptados) console.log(`✅ Reposición: ${adoptados} nuevo(s) ya vinculados a Neggo → producto de Odoo`);
+    return adoptados;
+}
+
 const SELECT_ITEM = `
     SELECT ri.id, ri.odoo_id, ri.origen, ri.estado, ri.qty_decidida, ri.qty_sugerida, ri.nota,
            ri.created_at, ri.resolved_at, ri.encargado_at,
+           ri.supplier_product_id, (ri.odoo_id IS NULL) AS es_nuevo,
+           ri.nuevo_precio, ri.nuevo_proveedor,
            COALESCE(uc.display_name, uc.username) AS created_by_name,
            COALESCE(ur.display_name, ur.username) AS resolved_by_name,
            COALESCE(ue.display_name, ue.username) AS encargado_by_name,
-           opc.name, opc.internal_ref, opc.barcode, opc.image_url, opc.has_image,
+           COALESCE(opc.name, ri.nuevo_nombre) AS name,
+           COALESCE(opc.internal_ref, ri.nuevo_sku) AS internal_ref,
+           opc.barcode,
+           COALESCE(opc.image_url, ri.nuevo_image_url) AS image_url,
+           COALESCE(opc.has_image, ri.nuevo_image_url IS NOT NULL) AS has_image,
            opc.list_price, opc.standard_price, opc.categ_name, opc.active, opc.qty_available,
-           ${VENDOR_SQL} AS vendor_name,
+           ${VENDOR_ITEM_SQL} AS vendor_name,
            ing.ingreso_id, ing.ingreso_comprobante, ing.ingreso_at,
            ing.ingreso_estado, ing.ingreso_qty,
            (ing.ingreso_id IS NOT NULL) AS llego_ingreso
@@ -260,12 +339,53 @@ const SELECT_ITEM = `
  */
 async function conOfertas(items) {
     try {
-        const ofertas = await ofertasPorProducto(items);
-        return items.map(it => ({ ...it, ofertas: ofertas.get(it.odoo_id) || null }));
+        const conOdoo = items.filter(it => it.odoo_id);
+        const ofertas = await ofertasPorProducto(conOdoo);
+        const nuevas = await ofertasDeNuevos(items.filter(it => !it.odoo_id));
+        return items.map(it => ({
+            ...it,
+            ofertas: (it.odoo_id ? ofertas.get(it.odoo_id) : nuevas.get(it.id)) || null,
+        }));
     } catch (err) {
         console.warn(`⚠️ Reposición: no se pudieron leer las ofertas: ${err.message}`);
         return items.map(it => ({ ...it, ofertas: null }));
     }
+}
+
+/**
+ * La oferta de un nuevo es la del producto de proveedor desde el que se encargó: el
+ * proveedor del pedido (es_principal). Si el scraper lo borró, queda el precio copiado.
+ * @returns {Map<number, object>} id del ítem → resumen de ofertas
+ */
+async function ofertasDeNuevos(items) {
+    const resultado = new Map();
+    if (!items.length) return resultado;
+    const spIds = [...new Set(items.map(it => it.supplier_product_id).filter(Boolean))];
+    const { rows } = spIds.length ? await pool.query(
+        `SELECT v.supplier_product_id, v.supplier_id, v.proveedor, v.proveedor_odoo, v.name, v.sku,
+                v.precio_comparable, v.pack_cantidad, v.available, v.last_scraped_at, sp.product_url,
+                (sx.scraper_key = 'lista_excel') AS es_lista
+         FROM v_ofertas_comparables v
+         JOIN supplier_products sp ON sp.id = v.supplier_product_id
+         LEFT JOIN suppliers sx ON sx.id = sp.supplier_id
+         WHERE v.supplier_product_id = ANY($1::int[])`,
+        [spIds]
+    ) : { rows: [] };
+    const porSp = new Map(rows.map(r => [r.supplier_product_id, r]));
+    for (const it of items) {
+        const fila = porSp.get(it.supplier_product_id) || (it.nuevo_precio != null ? {
+            supplier_product_id: it.supplier_product_id,
+            proveedor: it.nuevo_proveedor,
+            proveedor_odoo: it.nuevo_proveedor,
+            name: it.name,
+            sku: it.internal_ref,
+            precio_comparable: it.nuevo_precio,
+            available: true,
+            es_lista: true,
+        } : null);
+        if (fila) resultado.set(it.id, resumirOfertas([{ ...fila, es_principal: true }]));
+    }
+    return resultado;
 }
 
 async function listar({ estado = 'pendiente' } = {}) {
@@ -533,7 +653,7 @@ async function listarProveedores() {
          GROUP BY 1
          ORDER BY n_pendientes DESC, n_encargados DESC, vendor_name`
     );
-    return rows.map(r => ({
+    const lista = rows.map(r => ({
         vendor_name:  r.vendor_name,
         n_activos:    Number(r.n_activos) || 0,
         n_archivados: Number(r.n_archivados) || 0,
@@ -541,6 +661,32 @@ async function listarProveedores() {
         n_encargados: Number(r.n_encargados) || 0,
         n_agotados:   Number(r.n_agotados) || 0,
     }));
+    // Los nuevos (sin producto en Odoo) suman al proveedor desde el que se encargaron
+    const { rows: nuevos } = await pool.query(
+        `SELECT COALESCE(NULLIF(TRIM(ri.nuevo_proveedor), ''), 'Sin proveedor') AS vendor_name,
+                COUNT(*) FILTER (WHERE ri.estado = 'pendiente') AS n_pendientes,
+                COUNT(*) FILTER (WHERE ri.estado = 'encargado') AS n_encargados
+         FROM reposicion_items ri
+         WHERE ri.company = 'neggo' AND ri.odoo_id IS NULL AND ri.estado IN ('pendiente', 'encargado')
+         GROUP BY 1`
+    );
+    return sumarNuevosAProveedores(lista, nuevos);
+}
+
+function sumarNuevosAProveedores(lista, nuevos) {
+    const porNombre = new Map(lista.map(p => [p.vendor_name, p]));
+    for (const n of nuevos) {
+        let p = porNombre.get(n.vendor_name);
+        if (!p) {
+            p = { vendor_name: n.vendor_name, n_activos: 0, n_archivados: 0, n_pendientes: 0, n_encargados: 0, n_agotados: 0 };
+            porNombre.set(n.vendor_name, p);
+            lista.push(p);
+        }
+        p.n_pendientes += Number(n.n_pendientes) || 0;
+        p.n_encargados += Number(n.n_encargados) || 0;
+    }
+    return lista.sort((a, b) => (b.n_pendientes - a.n_pendientes) || (b.n_encargados - a.n_encargados)
+        || String(a.vendor_name).localeCompare(String(b.vendor_name), 'es'));
 }
 
 /**
@@ -721,7 +867,7 @@ async function conMetricas(filas) {
         console.warn(`⚠️ Reposición: no se pudieron refrescar ventas: ${err.message}`);
     }
 
-    const ids = items.map(i => i.odoo_id);
+    const ids = items.map(i => i.odoo_id).filter(Boolean);
     const metrics = await metricasVenta(ids);
     const abc = await abcGlobal();
     const cobertura = semanasCobertura();
@@ -750,7 +896,7 @@ async function colaConMetricas(vendor) {
     const { rows } = await pool.query(
         `${SELECT_ITEM}
          WHERE ri.estado = 'pendiente'
-           AND ${VENDOR_SQL} = $1
+           AND ${VENDOR_ITEM_SQL} = $1
          ORDER BY ri.created_at`,
         [vendor]
     );
@@ -779,7 +925,7 @@ async function colaParaAgente({ estado = 'pendiente', proveedor = null } = {}) {
     let filtro = '';
     if (proveedor) {
         params.push(String(proveedor).trim());
-        filtro = `AND LOWER(${VENDOR_SQL}) = LOWER($2)`;
+        filtro = `AND LOWER(${VENDOR_ITEM_SQL}) = LOWER($2)`;
     }
     const { rows } = await pool.query(
         `${SELECT_ITEM}
@@ -826,6 +972,116 @@ async function detalleProveedor(nombre) {
 }
 
 /**
+ * Producto de proveedor + su vínculo a Neggo (el activo primero) para encargar (nota 253).
+ */
+async function productoParaEncargar(supplierProductId) {
+    const { rows: [sp] } = await pool.query(
+        `SELECT sp.id, sp.name, sp.sku, sp.image_url, s.name AS supplier_name,
+                v.proveedor_odoo, v.precio_comparable,
+                pm.odoo_product_id AS odoo_id, opc.name AS odoo_name, ${NO_REPONER_SQL} AS es_liquidar
+         FROM supplier_products sp
+         JOIN suppliers s ON s.id = sp.supplier_id
+         LEFT JOIN v_ofertas_comparables v ON v.supplier_product_id = sp.id
+         LEFT JOIN LATERAL (
+             SELECT pm.odoo_product_id FROM product_mappings pm
+             JOIN odoo_products_cache o ON o.odoo_id = pm.odoo_product_id AND o.company = 'neggo'
+             WHERE pm.supplier_product_id = sp.id AND pm.odoo_company = 'neggo' AND pm.estado = 'confirmado'
+             ORDER BY o.active DESC, pm.id DESC
+             LIMIT 1
+         ) pm ON TRUE
+         LEFT JOIN odoo_products_cache opc ON opc.odoo_id = pm.odoo_product_id AND opc.company = 'neggo'
+         WHERE sp.id = $1`,
+        [supplierProductId]
+    );
+    if (!sp) throw httpError('Producto de proveedor no encontrado', 404);
+    return sp;
+}
+
+async function itemAbiertoDe(sp) {
+    const { rows: [item] } = sp.odoo_id
+        ? await pool.query(
+            `SELECT id, estado, qty_decidida FROM reposicion_items
+             WHERE company = 'neggo' AND odoo_id = $1 AND estado = ANY($2::text[])`,
+            [sp.odoo_id, ESTADOS_ABIERTOS])
+        : await pool.query(
+            `SELECT id, estado, qty_decidida FROM reposicion_items
+             WHERE company = 'neggo' AND odoo_id IS NULL AND supplier_product_id = $1
+               AND estado = ANY($2::text[])`,
+            [sp.id, ESTADOS_ABIERTOS]);
+    return item || null;
+}
+
+/**
+ * Qué pasa si se encarga este producto de proveedor: a qué producto de Neggo va (o si
+ * entra como nuevo) y si ya está en la cola con qué cantidad.
+ */
+async function estadoEncargo(supplierProductId) {
+    await adoptarVinculados();
+    const sp = await productoParaEncargar(supplierProductId);
+    const item = await itemAbiertoDe(sp);
+    return {
+        supplier_product_id: sp.id,
+        odoo_id: sp.odoo_id || null,
+        odoo_name: sp.odoo_name || null,
+        es_nuevo: !sp.odoo_id,
+        es_liquidar: !!sp.es_liquidar,
+        proveedor: sp.odoo_id ? null : vendorLabel(sp.proveedor_odoo || sp.supplier_name),
+        item,
+    };
+}
+
+/**
+ * Suma un producto de proveedor a Reposición › Pendientes con una cantidad (nota 253).
+ * Vinculado a Neggo → ítem del producto de Odoo (proveedor el de Odoo). Sin vínculo →
+ * nuevo con los datos del proveedor. Si ya estaba pendiente, cambia la cantidad.
+ */
+async function encargarDesdeProveedor(supplierProductId, cantidad, userId) {
+    const qty = Number(cantidad);
+    if (!Number.isInteger(qty) || qty <= 0) throw httpError('La cantidad tiene que ser un número entero mayor a cero', 400);
+    await adoptarVinculados();
+    const sp = await productoParaEncargar(supplierProductId);
+    if (sp.odoo_id && sp.es_liquidar) throw httpError(`"${sp.odoo_name}" es de Liquidar: no se repone`, 400);
+
+    const existente = await itemAbiertoDe(sp);
+    if (existente?.estado === 'encargado') {
+        throw httpError(`"${sp.odoo_name || sp.name}" ya está en Encargados: se lo pediste al proveedor y todavía no llegó`, 409);
+    }
+
+    let id;
+    let accion;
+    if (existente) {
+        await pool.query(`UPDATE reposicion_items SET qty_decidida = $2 WHERE id = $1`, [existente.id, qty]);
+        id = existente.id;
+        accion = 'actualizado';
+    } else if (sp.odoo_id) {
+        const item = await agregarReponer(sp.odoo_id, userId, null, 'reponer');
+        await pool.query(`UPDATE reposicion_items SET qty_decidida = $2 WHERE id = $1`, [item.id, qty]);
+        id = item.id;
+        accion = 'agregado';
+    } else {
+        try {
+            const { rows: [nuevo] } = await pool.query(
+                `INSERT INTO reposicion_items
+                    (odoo_id, company, origen, qty_decidida, created_by, supplier_product_id,
+                     nuevo_nombre, nuevo_sku, nuevo_image_url, nuevo_proveedor, nuevo_precio)
+                 VALUES (NULL, 'neggo', 'reponer', $1, $2, $3, $4, $5, $6, $7, $8)
+                 RETURNING id`,
+                [qty, userId || null, sp.id, sp.name || sp.sku || `Producto ${sp.id}`, sp.sku || null,
+                    sp.image_url || null, vendorLabel(sp.proveedor_odoo || sp.supplier_name),
+                    sp.precio_comparable == null ? null : Number(sp.precio_comparable)]
+            );
+            id = nuevo.id;
+        } catch (err) {
+            if (err.code === '23505') throw httpError(`"${sp.name}" ya está en la cola de reposición`, 409);
+            throw err;
+        }
+        accion = 'agregado';
+    }
+    const { rows: [item] } = await pool.query(`${SELECT_ITEM} WHERE ri.id = $1`, [id]);
+    return { accion, item };
+}
+
+/**
  * Resuelve en lote pendientes como repuesto/descartado (con qty opcional).
  */
 async function resolverLote({ items, estado = 'repuesto' }, userId) {
@@ -856,6 +1112,11 @@ module.exports = {
     resolverReactivados,
     procesarSync,
     cerrarLlegados,
+    asegurarNuevos,
+    adoptarVinculados,
+    estadoEncargo,
+    encargarDesdeProveedor,
+    sumarNuevosAProveedores,
     listar,
     agregarReponer,
     archivarYEncolar,

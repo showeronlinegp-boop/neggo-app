@@ -25,6 +25,9 @@ RUN npm install --omit=dev
 # avifdec: pasa a JPG las fotos AVIF de 10 bits que sharp no lee (nota 183)
 RUN apk add --no-cache libavif-apps
 
+# poppler: lee las listas de precios en PDF, texto y fotos (nota 288)
+RUN apk add --no-cache poppler-utils
+
 # CACHEBUST cambia el layer de código sin rehacer npm install
 ARG CACHEBUST=202610201715
 RUN echo "cachebust=$CACHEBUST"

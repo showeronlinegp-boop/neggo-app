@@ -6,7 +6,7 @@ const { COSTO_EXPR, PRECIO_EXPR, isRecomputing } = require('./preventasMatchServ
 const { esFotoStorage, leerFotoStorage, urlDescargable } = require('./fotoStorage');
 const {
     motivoSinPrecio, motivoSinCategoria, motivoBloqueo, categoriaPublicacion, claveCategoria,
-    motivoOmitir, motivoRevision, tipoRevision, motivoOdoo, motivoSinFoto, ESTADOS_ODOO, ESTADOS_ARCHIVAN,
+    motivoOmitir, motivoRevision, tipoRevision, motivoOdoo, yaHechoEnOdoo, motivoSinFoto, ESTADOS_ODOO, ESTADOS_ARCHIVAN,
     CATEGORIA_PROVEEDOR_SQL, FOTO_PROVEEDOR_SQL, SIN_FOTO_DISPONIBLE_SQL, neggoFotoSubq,
 } = require('./preventasSyncGuards');
 
@@ -511,7 +511,7 @@ async function applyChanges(pool, supplierProductIds = [], odooProductIds = [], 
         targets = allRows;
     }
 
-    const resultados = { ok: 0, error: 0, skipped: 0, omitidos: 0, detalles: [] };
+    const resultados = { ok: 0, error: 0, skipped: 0, omitidos: 0, ya_estaban: 0, detalles: [] };
     const ctx = { allowed_company_ids: [preventasCompanyId] };
     const confirmar = opciones.confirmar === true;
 
@@ -527,6 +527,21 @@ async function applyChanges(pool, supplierProductIds = [], odooProductIds = [], 
         if (ESTADOS_SIN_ACCION.includes(prod.estado)) { resultados.skipped++; continue; }
 
         try {
+            // Ya está hecho en Odoo (nota 278): se corrige la caché y la fila, sin escribir en Odoo
+            const yaHecho = prod.odoo_product_id ? yaHechoEnOdoo(prod, odooActual.get(prod.odoo_product_id) || null) : null;
+            if (yaHecho) {
+                await corregirYaHecho(pool, prod, yaHecho.cache);
+                resultados.ya_estaban++;
+                resultados.detalles.push({
+                    sku:       prod.scraper_sku || prod.odoo_ref,
+                    nombre:    prod.scraper_name || prod.odoo_nombre,
+                    estado:    prod.estado,
+                    resultado: 'ya_estaba',
+                    motivo:    yaHecho.motivo,
+                });
+                continue;
+            }
+
             const motivo = motivoOmitir(prod)
                 || (confirmar ? null : motivoRevision(prod, { aceptarCambioCosto: opciones.aceptarCambioCosto === true }))
                 || (prod.odoo_product_id ? motivoOdoo(prod, odooActual.get(prod.odoo_product_id) || null) : null)
@@ -566,8 +581,27 @@ async function applyChanges(pool, supplierProductIds = [], odooProductIds = [], 
         }
     }
 
-    console.log(`✅ Apply Preventas: ${resultados.ok} ok, ${resultados.error} errores, ${resultados.omitidos} omitidos por protección`);
+    console.log(`✅ Apply Preventas: ${resultados.ok} ok, ${resultados.error} errores, ${resultados.omitidos} omitidos por protección, ${resultados.ya_estaban} ya estaban hechos en Odoo`);
     return resultados;
+}
+
+/**
+ * La fila pedía algo que Odoo ya tiene hecho (nota 278): se pone la caché como está en Odoo y la
+ * fila pasa a "Al día", para que no vuelva a aparecer en cada Aplicar. No escribe en Odoo.
+ * cache: { active?, is_published? }
+ */
+async function corregirYaHecho(pool, prod, cache) {
+    // Por template si se conoce (archivar/activar afecta todas las variantes), si no por variante
+    const params = [prod.odoo_template_id || prod.odoo_product_id];
+    const where = prod.odoo_template_id ? 'template_id = $1' : 'odoo_id = $1';
+    const sets = [];
+    if (typeof cache.active === 'boolean')       { params.push(cache.active);       sets.push(`active = $${params.length}`); }
+    if (typeof cache.is_published === 'boolean') { params.push(cache.is_published); sets.push(`is_published = $${params.length}`); }
+    if (sets.length) {
+        await pool.query(`UPDATE odoo_products_cache SET ${sets.join(', ')} WHERE ${where} AND company = 'preventas'`, params);
+    }
+    await pool.query(`UPDATE preventas_sync_state SET estado = 'sin_cambios' WHERE id = $1`, [prod.id]);
+    console.log(`📦 Ya hecho en Odoo: ${prod.odoo_ref || prod.scraper_sku || prod.odoo_product_id} (${prod.estado}) → caché corregida`);
 }
 
 // ─── Protecciones que consultan Odoo ──────────────────────────────────────────

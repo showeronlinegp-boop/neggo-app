@@ -25,7 +25,7 @@ function busquedaInicial(nombre) {
  * Vínculos a Odoo de un producto de proveedor, con buscador para vincular desde el detalle
  * (nota 212). Usa el mismo vínculo manual que la pantalla Vínculos: POST /mappings.
  */
-export default function VincularOdooDetalle({ product, companyInicial = 'neggo' }) {
+export default function VincularOdooDetalle({ product, companyInicial = 'neggo', onVinculado }) {
     const { tokens: t } = useTheme();
     const { showToast } = useToast();
     const { user } = useAuth();
@@ -39,6 +39,8 @@ export default function VincularOdooDetalle({ product, companyInicial = 'neggo' 
     const [total, setTotal] = useState(0);
     const [buscando, setBuscando] = useState(false);
     const [vinculando, setVinculando] = useState(null);
+    // Los archivados también se pueden vincular (nota 259): a veces el de Odoo está archivado
+    const [conArchivados, setConArchivados] = useState(false);
     const pedido = useRef(0);
 
     useEffect(() => { cargarVinculos(); }, [product.id]);
@@ -49,7 +51,7 @@ export default function VincularOdooDetalle({ product, companyInicial = 'neggo' 
         return () => clearTimeout(id);
     }, [search]);
 
-    useEffect(() => { if (puedeVincular) buscar(0, false); }, [company, query]);
+    useEffect(() => { if (puedeVincular) buscar(0, false); }, [company, query, conArchivados]);
 
     async function cargarVinculos() {
         // Vinculado = confirmado por una persona (activo o no: el activo es solo el habitual)
@@ -61,7 +63,7 @@ export default function VincularOdooDetalle({ product, companyInicial = 'neggo' 
         const n = ++pedido.current;
         if (!query) { setResultados([]); setTotal(0); setBuscando(false); return; }
         setBuscando(true);
-        const res = await api.get('/products/odoo', { company, search: query, estado: 'activos', limit: PAGE, offset });
+        const res = await api.get('/products/odoo', { company, search: query, estado: conArchivados ? 'todos' : 'activos', limit: PAGE, offset });
         if (n !== pedido.current) return;
         setBuscando(false);
         if (!res.success) { showToast(res.error || 'Error al buscar en Odoo', 'error'); return; }
@@ -74,7 +76,7 @@ export default function VincularOdooDetalle({ product, companyInicial = 'neggo' 
         setVinculando(op.odoo_id);
         const res = await api.post('/mappings', { supplierProductId: product.id, odooProductId: op.odoo_id, odooCompany: company });
         setVinculando(null);
-        if (res.success) { showToast('Vínculo creado', 'success'); cargarVinculos(); }
+        if (res.success) { showToast('Vínculo creado', 'success'); cargarVinculos(); onVinculado?.(); }
         else showToast(res.error || 'Error al crear el vínculo', 'error');
     }
 
@@ -147,6 +149,23 @@ export default function VincularOdooDetalle({ product, companyInicial = 'neggo' 
                                 </button>
                             ))}
                         </div>
+                        <button
+                            type="button"
+                            onClick={() => setConArchivados(v => !v)}
+                            aria-pressed={conArchivados}
+                            style={{
+                                display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0,
+                                padding: '0 12px', height: 38, borderRadius: t.radius.sm,
+                                fontSize: t.font.size.sm, fontWeight: t.font.weight.medium, fontFamily: t.font.family,
+                                background: conArchivados ? t.color.surface : t.color.surface2,
+                                color: conArchivados ? t.color.text : t.color.textMuted,
+                                border: `1px solid ${conArchivados ? t.color.text : t.color.border}`,
+                                cursor: 'pointer',
+                            }}
+                        >
+                            {conArchivados && <Icon.Check size={13} />}
+                            Incluir archivados
+                        </button>
                     </div>
 
                     {!query ? (
@@ -155,7 +174,20 @@ export default function VincularOdooDetalle({ product, companyInicial = 'neggo' 
                         </div>
                     ) : resultados.length === 0 ? (
                         <div style={{ fontSize: t.font.size.sm, color: t.color.textMuted, fontFamily: t.font.family }}>
-                            {buscando ? 'Buscando…' : 'No encontramos productos en Odoo con esa búsqueda.'}
+                            {buscando ? 'Buscando…' : conArchivados
+                                ? 'No encontramos productos en Odoo con esa búsqueda, ni siquiera archivados.'
+                                : (
+                                    <>
+                                        No encontramos productos activos en Odoo con esa búsqueda.{' '}
+                                        <button
+                                            type="button"
+                                            onClick={() => setConArchivados(true)}
+                                            style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: t.color.primary, fontSize: 'inherit', fontFamily: 'inherit', textDecoration: 'underline' }}
+                                        >
+                                            Buscar también en los archivados
+                                        </button>
+                                    </>
+                                )}
                         </div>
                     ) : (
                         <div style={caja}>
@@ -175,6 +207,7 @@ export default function VincularOdooDetalle({ product, companyInicial = 'neggo' 
                                                 )}
                                             </div>
                                         </div>
+                                        {(op.active === false || op.locally_archived) && <Badge tone="muted">archivado</Badge>}
                                         {ya ? (
                                             <Badge tone="success" dot>vinculado</Badge>
                                         ) : (

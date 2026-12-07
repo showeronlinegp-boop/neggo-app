@@ -187,6 +187,26 @@ export function filtrarSolapa(items, solapa) {
     return items;
 }
 
+// Motivo por el que está en la cola (nota 264): archivado en Odoo = agotado; reponer = queda poco
+export const MOTIVOS = [
+    ['todos', 'Todos'],
+    ['archivado', 'Agotados'],
+    ['reponer', 'Queda poco'],
+    ['recorrida', 'Recorrida'],
+];
+
+export function filtrarMotivo(items, motivo) {
+    if (!motivo || motivo === 'todos') return items;
+    return items.filter(it => it.origen === motivo);
+}
+
+/** Cuántos hay de cada motivo: { todos, archivado, reponer, recorrida }. */
+export function contarMotivos(items) {
+    const cuenta = { todos: items.length, archivado: 0, reponer: 0, recorrida: 0 };
+    for (const it of items) if (cuenta[it.origen] != null) cuenta[it.origen] += 1;
+    return cuenta;
+}
+
 export function accesoDe(nombre, accesos) {
     const key = claveNombre(nombre);
     const hit = (accesos || []).find(a => claveNombre(a.name) === key || claveNombre(a.odoo_vendor_name) === key);
@@ -250,4 +270,25 @@ export function coincidenciasPorProveedor(items, texto, asignaciones = {}) {
         }
     }
     return cuenta;
+}
+
+/** El producto no tiene ningún proveedor cargado en Odoo (nota 254). */
+export function sinProveedorOdoo(it) {
+    return !String(it?.vendor_name || '').trim();
+}
+
+/**
+ * Proveedores para asignar como principal en Odoo (nota 254): los que ya figuran en productos
+ * de Neggo y los de la app con su nombre de Odoo («Parnassa Web» → «Parnassa»). Sin repetir.
+ */
+export function opcionesProveedorOdoo(proveedores = [], accesos = []) {
+    const nombres = new Map();
+    const sumar = (n) => {
+        const nombre = String(n || '').trim();
+        if (!nombre || claveNombre(nombre) === claveNombre('Sin proveedor')) return;
+        if (!nombres.has(claveNombre(nombre))) nombres.set(claveNombre(nombre), nombre);
+    };
+    for (const p of proveedores) sumar(p.vendor_name);
+    for (const a of accesos) sumar(a.odoo_vendor_name || a.name);
+    return [...nombres.values()].sort((a, b) => a.localeCompare(b, 'es'));
 }

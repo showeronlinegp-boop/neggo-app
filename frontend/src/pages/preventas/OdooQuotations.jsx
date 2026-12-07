@@ -42,6 +42,19 @@ export default function OdooQuotations() {
 
     useEffect(() => { load(); }, []);
 
+    // Nota 291: saca la cotización de Pedidos por proveedor (o la vuelve a sumar). No toca Odoo.
+    const [excluyendo, setExcluyendo] = useState(null);
+    const toggleExcluida = async (q) => {
+        setExcluyendo(q.id);
+        try {
+            const res = await api.post(`/preventas/odoo-quotations/${q.id}/excluir`, { excluir: !q.excluida, name: q.name });
+            if (res.success) {
+                setQuotations(prev => prev.map(x => x.id === q.id ? { ...x, excluida: res.data.excluida } : x));
+            } else setError(res.error || 'No se pudo cambiar la cotización');
+        } catch (err) { setError(err.message); }
+        finally { setExcluyendo(null); }
+    };
+
     const filtered = quotations.filter(q => {
         if (!search) return true;
         const s = search.toLowerCase();
@@ -115,7 +128,8 @@ export default function OdooQuotations() {
                                 <Icon.ChevronRight size={14} color={t.color.textFaint} style={{ transform: expanded === q.id ? 'rotate(90deg)' : 'none', transition: 'transform 150ms', flexShrink: 0 }} />
                                 <span style={{ fontWeight: t.font.weight.semibold, fontSize: t.font.size.base, color: t.color.primary, minWidth: 100, fontFamily: t.font.family }}>{q.name}</span>
                                 <Badge tone={quotationStateTone(q.state)}>{q.state === 'draft' ? 'Borrador' : 'Enviada'}</Badge>
-                                <span style={{ flex: 1, fontSize: t.font.size.sm, color: t.color.text, fontFamily: t.font.family }}>{q.client || <span style={{ color: t.color.textFaint, fontStyle: 'italic' }}>Sin cliente</span>}</span>
+                                {q.excluida && <Badge tone="muted">Fuera de pedidos a proveedor</Badge>}
+                                <span style={{ flex: 1, fontSize: t.font.size.sm, color: q.excluida ? t.color.textMuted : t.color.text, fontFamily: t.font.family }}>{q.client || <span style={{ color: t.color.textFaint, fontStyle: 'italic' }}>Sin cliente</span>}</span>
                                 <span style={{ fontSize: t.font.size.xs, color: t.color.textMuted, whiteSpace: 'nowrap', fontFamily: t.font.family }}>{fmtDate(q.date)}</span>
                                 <span style={{ fontSize: t.font.size.xs, color: t.color.textMuted, fontFamily: t.font.family }}>{q.lines?.length || 0} línea{q.lines?.length !== 1 ? 's' : ''}</span>
                                 {(() => {
@@ -124,7 +138,21 @@ export default function OdooQuotations() {
                                     const complete = withCommit.every(l => commitments[l.product_id] >= l.quantity);
                                     return <Badge tone={complete ? 'success' : 'warn'}>{complete ? 'Ingreso completo' : `${withCommit.length} pedido${withCommit.length !== 1 ? 's' : ''}`}</Badge>;
                                 })()}
-                                <span style={{ fontWeight: t.font.weight.semibold, fontSize: 15, color: t.color.primary, minWidth: 110, textAlign: 'right', fontFamily: t.font.family, ...t.numericStyle }}>{fmtAR(q.total)}</span>
+                                <span style={{ fontWeight: t.font.weight.semibold, fontSize: 15, color: q.excluida ? t.color.textMuted : t.color.primary, minWidth: 110, textAlign: 'right', fontFamily: t.font.family, ...t.numericStyle }}>{fmtAR(q.total)}</span>
+                                {q.state === 'sent' && (
+                                    <span onClick={e => e.stopPropagation()}>
+                                        <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            leftIcon={q.excluida ? <Icon.Plus size={13} /> : <Icon.X size={13} />}
+                                            disabled={excluyendo === q.id}
+                                            onClick={() => toggleExcluida(q)}
+                                            title={q.excluida ? 'Vuelve a sumarse en Pedidos por proveedor' : 'No se suma en Pedidos por proveedor. En Odoo no cambia nada.'}
+                                        >
+                                            {excluyendo === q.id ? 'Guardando…' : q.excluida ? 'Volver a pedidos' : 'Sacar de pedidos'}
+                                        </Button>
+                                    </span>
+                                )}
                             </div>
 
                             {/* Líneas expandidas */}

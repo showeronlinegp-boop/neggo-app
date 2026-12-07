@@ -38,12 +38,29 @@ function envio1Validado(envio) {
 }
 
 // Hasta cuánto se cuenta. Con el envío 1 validado, el control es sobre lo armado:
-// el resto quedó en el backorder del envío 1, pendiente de armar.
+// el resto quedó en el backorder del envío 1, pendiente de armar. Las extra que se sumaron
+// al armar también se controlan (nota 294).
 function topeDe(item, envio) {
     const pedida = Number(item.qty_pedida) || 0;
     const controlEnvio1 = (envio.estado === 'controlando' || envio.estado === 'saldado')
         && envio1Validado(envio);
-    return controlEnvio1 ? Math.min(pedida, Number(item.qty_armada) || 0) : pedida;
+    const armada = Number(item.qty_armada) || 0;
+    if (controlEnvio1) return armada;
+    return envio.estado === 'controlando' ? Math.max(pedida, armada) : pedida;
+}
+
+// Nota 274: estado de una línea de Preventas según lo asignado a la cotización en Ingreso
+function marcaPrecompra(it) {
+    const p = it.precompra;
+    const pedida = Number(it.qty_pedida) || 0;
+    if (!p) return { tone: 'muted', texto: 'Sin ingreso' };
+    const ingresos = p.ingresos.map(i => i.comprobante || `#${i.ingreso_id}`).join(', ');
+    const sinConfirmar = p.qty_confirmada < p.qty;
+    const base = p.completa ? 'Ingresó' : `Ingresó ${p.qty} de ${pedida}`;
+    return {
+        tone: !p.completa ? 'warn' : sinConfirmar ? 'primary' : 'success',
+        texto: `${base}${sinConfirmar ? ' (ingreso sin confirmar)' : ''} · ${ingresos}`,
+    };
 }
 
 export default function PedidoEnvioDetalle() {
@@ -342,6 +359,13 @@ export default function PedidoEnvioDetalle() {
                         <Badge tone={est.tone} dot>{est.label}</Badge>
                     </div>
                     <div style={{ color: t.color.textMuted, marginTop: 4 }}>{envio.partner_name || 'Sin cliente'}</div>
+                    {envio.precompra_resumen && (
+                        <div title="Líneas que ya entraron en un ingreso asignado a esta cotización (pestaña Preventa de Ingreso)"
+                            style={{ fontSize: 12, color: t.color.success, marginTop: 4, ...t.numericStyle }}>
+                            Precompra: {envio.precompra_resumen.completas}/{envio.items.length} ingresados
+                            {envio.precompra_resumen.parciales > 0 ? ` · ${envio.precompra_resumen.parciales} a medias` : ''}
+                        </div>
+                    )}
                     {envio.assembled_by_name && (
                         <div style={{ fontSize: 12, color: t.color.textFaint, marginTop: 4 }}>Armó {envio.assembled_by_name}</div>
                     )}
@@ -541,6 +565,14 @@ export default function PedidoEnvioDetalle() {
                                     <div style={{ fontFamily: t.font.mono, fontSize: 12, color: t.color.textMuted, marginTop: 2 }}>
                                         {it.internal_ref || it.barcode || 'sin código'}
                                     </div>
+                                    {envio.precompra_resumen && (() => {
+                                        const marca = marcaPrecompra(it);
+                                        return (
+                                            <div style={{ marginTop: 4 }}>
+                                                <Badge tone={marca.tone} style={{ whiteSpace: 'normal' }}>{marca.texto}</Badge>
+                                            </div>
+                                        );
+                                    })()}
                                     {it.faltante_motivo && (
                                         <div style={{ marginTop: 4, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                                             <Badge tone={it.faltante_motivo === 'archivado' ? 'danger' : 'warn'} dot>

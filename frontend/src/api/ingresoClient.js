@@ -9,12 +9,14 @@ export const ingresoAPI = {
    * Upload CSV: parse -> match -> validate -> create preview
    * @returns { success, data: { ingreso_id, preview, parse_errors } }
    */
-  uploadCSV: (file, supplierId, comprobanteTipo, comprobantNumero) => {
+  uploadCSV: (file, supplierId, comprobanteTipo, comprobantNumero, descuentoBoleta = '') => {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('supplier_id', supplierId || '');
     formData.append('comprobante_tipo', comprobanteTipo);
     formData.append('comprobante_numero', comprobantNumero);
+    // Vacío = usa el descuento general del proveedor
+    formData.append('descuento_boleta', descuentoBoleta ?? '');
     return api.post('/ingreso/upload', formData);
   },
 

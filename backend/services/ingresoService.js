@@ -745,7 +745,8 @@ async function validateItems(items) {
 // 4. CREAR INGRESO PREVIEW (sin confirmar)
 // =============================================
 
-async function createIngresoPreview(items, supplierId, comprobanteTipo, comprobantNumero, userId) {
+// descuentoBoleta: % propio de la boleta que reemplaza al del proveedor; null = usa el del proveedor
+async function createIngresoPreview(items, supplierId, comprobanteTipo, comprobantNumero, userId, descuentoBoleta = null) {
     const client = await pool.connect();
 
     try {
@@ -754,10 +755,10 @@ async function createIngresoPreview(items, supplierId, comprobanteTipo, comproba
         const totalMonto = items.reduce((sum, i) => sum + (i.subtotal || 0), 0);
         const ingresoResult = await client.query(
             `INSERT INTO ingreso_mercaderia
-             (comprobante_numero, comprobante_tipo, supplier_id, estado, items_count, total_monto, created_by_user_id)
-             VALUES ($1, $2, $3, 'pending', $4, $5, $6)
+             (comprobante_numero, comprobante_tipo, supplier_id, estado, items_count, total_monto, created_by_user_id, descuento_boleta)
+             VALUES ($1, $2, $3, 'pending', $4, $5, $6, $7)
              RETURNING id`,
-            [comprobantNumero || null, comprobanteTipo, supplierId || null, items.length, totalMonto, userId]
+            [comprobantNumero || null, comprobanteTipo, supplierId || null, items.length, totalMonto, userId, descuentoBoleta]
         );
 
         const ingresoId = ingresoResult.rows[0].id;
@@ -890,7 +891,7 @@ async function confirmIngreso(ingresoId, userId, odooPartnerId = null) {
         await client.query('BEGIN');
 
         const ingresoResult = await client.query(
-            `SELECT im.*, s.name as supplier_name, s.default_discount, s.prefix as supplier_prefix,
+            `SELECT im.*, s.name as supplier_name, COALESCE(im.descuento_boleta, s.default_discount, 0) AS default_discount, s.prefix as supplier_prefix,
                     COALESCE(s.markup_neggo, 0)     AS markup_neggo,
                     COALESCE(s.markup_preventas, 0) AS markup_preventas
              FROM ingreso_mercaderia im
